@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/umono-cms/cli/internal/compatibility"
 	crypto "github.com/umono-cms/crypto"
 	_ "modernc.org/sqlite"
 )
@@ -159,6 +160,10 @@ func runSecretRotate(cmd *cobra.Command) error {
 
 	if !isUmonoProjectDir(cwd) {
 		return fmt.Errorf("current directory is not an Umono project")
+	}
+
+	if err := compatibility.CheckProject(cwd); err != nil {
+		return err
 	}
 
 	envPath := filepath.Join(cwd, ".env")
