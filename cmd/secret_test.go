@@ -3,12 +3,15 @@ package cmd
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/umono-cms/cli/internal/compatibility"
+	"github.com/umono-cms/cli/internal/version"
 	crypto "github.com/umono-cms/crypto"
 )
 
@@ -305,6 +308,169 @@ func TestSecretRotateKeepsBackupOnFailure(t *testing.T) {
 	}
 }
 
+func TestSecretRotateRefusesACLIBelowTheProjectMinimum(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "umono"), []byte("binary"), 0o755); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	oldKey, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("GenerateKey() error = %v", err)
+	}
+	oldSecret, err := crypto.New(oldKey, []byte(umonoSecretCryptoInfo))
+	if err != nil {
+		t.Fatalf("crypto.New() error = %v", err)
+	}
+
+	envContent := "# comment\nUMONO_SECRET=" + oldKey.String() + "\nAPP_ENV=prod\nDSN=umono.db\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(envContent), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "umono.json"), []byte(`{"min_cli_version": "0.6.0"}`), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	plaintexts := map[string][]byte{
+		"alpha": []byte("first secret"),
+		"beta":  []byte("second secret"),
+	}
+	writeSecretsDB(t, filepath.Join(dir, "umono.db"), oldSecret, plaintexts)
+
+	originalVersion := version.Version
+	t.Cleanup(func() {
+		version.Version = originalVersion
+	})
+	version.Version = "0.5.0"
+
+	before := readSecretRows(t, filepath.Join(dir, "umono.db"))
+	if len(before) != len(plaintexts) {
+		t.Fatalf("secrets rows = %d, want %d", len(before), len(plaintexts))
+	}
+
+	withWorkingDir(t, dir, func() {
+		var output bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&output)
+
+		err := runSecretRotate(cmd)
+		if err == nil {
+			t.Fatal("runSecretRotate() error = nil, want a minimum CLI version error")
+		}
+		if !errors.Is(err, compatibility.ErrCLIBelowProjectMinimum) {
+			t.Fatalf("runSecretRotate() error = %v, want an error wrapping %v", err, compatibility.ErrCLIBelowProjectMinimum)
+		}
+		if !strings.Contains(err.Error(), compatibility.CLIUpgradeURL) {
+			t.Fatalf("runSecretRotate() error = %v, want it to contain %q", err, compatibility.CLIUpgradeURL)
+		}
+	})
+
+	after := readSecretRows(t, filepath.Join(dir, "umono.db"))
+	if len(after) != len(before) {
+		t.Fatalf("secrets rows = %d, want %d", len(after), len(before))
+	}
+	for id, ciphertext := range before {
+		got, ok := after[id]
+		if !ok {
+			t.Fatalf("secret %q is missing after the refused rotation", id)
+		}
+		if !bytes.Equal(got, ciphertext) {
+			t.Fatalf("ciphertext for %q changed after the refused rotation", id)
+		}
+	}
+
+	gotEnv, err := os.ReadFile(filepath.Join(dir, ".env"))
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if string(gotEnv) != envContent {
+		t.Fatalf(".env = %q, want %q", string(gotEnv), envContent)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, ".env.old")); !os.IsNotExist(err) {
+		t.Fatalf(".env.old stat error = %v, want not exist", err)
+	}
+}
+
+func TestSecretRotateRotatesWithACLIAtTheProjectMinimum(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "umono"), []byte("binary"), 0o755); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	oldKey, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("GenerateKey() error = %v", err)
+	}
+	oldSecret, err := crypto.New(oldKey, []byte(umonoSecretCryptoInfo))
+	if err != nil {
+		t.Fatalf("crypto.New() error = %v", err)
+	}
+
+	envContent := "# comment\nUMONO_SECRET=" + oldKey.String() + "\nAPP_ENV=prod\nDSN=umono.db\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(envContent), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "umono.json"), []byte(`{"min_cli_version": "0.6.0"}`), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	plaintexts := map[string][]byte{
+		"alpha": []byte("first secret"),
+		"beta":  []byte("second secret"),
+	}
+	writeSecretsDB(t, filepath.Join(dir, "umono.db"), oldSecret, plaintexts)
+
+	originalVersion := version.Version
+	t.Cleanup(func() {
+		version.Version = originalVersion
+	})
+	version.Version = "0.6.0"
+
+	withWorkingDir(t, dir, func() {
+		var output bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&output)
+
+		if err := runSecretRotate(cmd); err != nil {
+			t.Fatalf("runSecretRotate() error = %v", err)
+		}
+		if !strings.Contains(output.String(), "UMONO_SECRET rotated successfully") {
+			t.Fatalf("output = %q, want success message", output.String())
+		}
+	})
+
+	newSecretHex, ok, err := envFileValue(filepath.Join(dir, ".env"), "UMONO_SECRET")
+	if err != nil {
+		t.Fatalf("envFileValue() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("UMONO_SECRET missing from .env")
+	}
+	newKey, err := crypto.ParseHexString(newSecretHex)
+	if err != nil {
+		t.Fatalf("ParseHexString() error = %v", err)
+	}
+	newSecret, err := crypto.New(newKey, []byte(umonoSecretCryptoInfo))
+	if err != nil {
+		t.Fatalf("crypto.New() error = %v", err)
+	}
+
+	rows := readSecretRows(t, filepath.Join(dir, "umono.db"))
+	if len(rows) != len(plaintexts) {
+		t.Fatalf("secrets rows = %d, want %d", len(rows), len(plaintexts))
+	}
+	for id, ciphertext := range rows {
+		plaintext, err := newSecret.Decrypt(ciphertext, []byte(id))
+		if err != nil {
+			t.Fatalf("new secret decrypt record %q error = %v", id, err)
+		}
+		if !bytes.Equal(plaintext, plaintexts[id]) {
+			t.Fatalf("plaintext for %q = %q, want %q", id, plaintext, plaintexts[id])
+		}
+	}
+}
+
 func withWorkingDir(t *testing.T, dir string, fn func()) {
 	t.Helper()
 
@@ -344,6 +510,34 @@ func writeSecretsDB(t *testing.T, path string, secret *crypto.Secret, plaintexts
 			t.Fatalf("Exec() error = %v", err)
 		}
 	}
+}
+
+func readSecretRows(t *testing.T, path string) map[string][]byte {
+	t.Helper()
+
+	db := openTestDB(t, path)
+	defer db.Close()
+
+	rows, err := db.Query("SELECT id, ciphertext FROM secrets ORDER BY id")
+	if err != nil {
+		t.Fatalf("Query() error = %v", err)
+	}
+	defer rows.Close()
+
+	records := make(map[string][]byte)
+	for rows.Next() {
+		var id string
+		var ciphertext []byte
+		if err := rows.Scan(&id, &ciphertext); err != nil {
+			t.Fatalf("Scan() error = %v", err)
+		}
+		records[id] = ciphertext
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("Rows error = %v", err)
+	}
+
+	return records
 }
 
 func openTestDB(t *testing.T, path string) *sql.DB {
