@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/umono-cms/cli/internal/download"
+	"github.com/umono-cms/cli/internal/umonoproject"
 	"github.com/umono-cms/cli/internal/version"
 	"github.com/umono-cms/themecore"
 )
@@ -29,6 +31,10 @@ const CLIUpgradeURL = "https://docs.umono.dev/getting-started/installation/#upda
 // themecore.ErrOutdated, which means the contract uses Compono syntax or a
 // component that the CLI's themecore does not know.
 var ErrContractOutdated = errors.New("the CLI is out of date and cannot read the theme's contract")
+
+// ErrCLIBelowProjectMinimum is returned when the CLI is older than the
+// min_cli_version of the Umono project it runs in.
+var ErrCLIBelowProjectMinimum = errors.New("the CLI is older than the project's min_cli_version")
 
 // OutdatedContract translates an error that wraps themecore.ErrOutdated into
 // ErrContractOutdated with upgrade instructions. Any other error is returned
@@ -58,7 +64,7 @@ func Check(client *download.Client) (*CheckResult, error) {
 		return nil, fmt.Errorf("failed to get release info: %w", err)
 	}
 
-	compatible := compatibleWith(manifest.MinCLIVersion, releaseInfo.Version)
+	compatible := compatibleWith(manifest.MinCLIVersion, "Umono "+releaseInfo.Version)
 
 	return &CheckResult{
 		Compatible:    compatible,
@@ -74,7 +80,7 @@ func CheckForVersion(client *download.Client, umonoVersion string) (*CheckResult
 		return nil, fmt.Errorf("failed to check compatibility: %w", err)
 	}
 
-	compatible := compatibleWith(manifest.MinCLIVersion, umonoVersion)
+	compatible := compatibleWith(manifest.MinCLIVersion, "Umono "+umonoVersion)
 
 	return &CheckResult{
 		Compatible:    compatible,
@@ -82,6 +88,30 @@ func CheckForVersion(client *download.Client, umonoVersion string) (*CheckResult
 		MinCLIVersion: manifest.MinCLIVersion,
 		UmonoVersion:  umonoVersion,
 	}, nil
+}
+
+// CheckProject reads umono.json at the root of the Umono project dir and
+// returns an error wrapping ErrCLIBelowProjectMinimum when the CLI is older
+// than its min_cli_version. A project without umono.json has no minimum.
+// A development build skips the check, like Check.
+func CheckProject(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, "umono.json")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+
+	m, err := umonoproject.Detect(dir)
+	if err != nil {
+		return err
+	}
+
+	if !compatibleWith(m.MinCLIVersion, "the project") {
+		return fmt.Errorf("%w: the CLI is %s and the project requires %s or later; upgrade the CLI: %s", ErrCLIBelowProjectMinimum, version.Display(), m.MinCLIVersion, CLIUpgradeURL)
+	}
+
+	return nil
 }
 
 func FormatIncompatibleError(result *CheckResult) string {
@@ -104,11 +134,11 @@ func isRelease(v string) bool {
 }
 
 // compatibleWith reports whether the CLI is compatible with the minimum CLI
-// version minVersion of the Umono release umonoVersion. A development build
-// skips the check and is always compatible.
-func compatibleWith(minVersion, umonoVersion string) bool {
+// version minVersion required by requiredBy, like "Umono v0.9.0" or "the
+// project". A development build skips the check and is always compatible.
+func compatibleWith(minVersion, requiredBy string) bool {
 	if !isRelease(version.Version) {
-		fmt.Fprintf(warnings, "warning: development build %s skips the minimum CLI version check (Umono %s requires %s)\n", version.Display(), umonoVersion, minVersion)
+		fmt.Fprintf(warnings, "warning: development build %s skips the minimum CLI version check (%s requires %s)\n", version.Display(), requiredBy, minVersion)
 		return true
 	}
 

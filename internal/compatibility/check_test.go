@@ -2,6 +2,9 @@ package compatibility
 
 import (
 	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -165,6 +168,112 @@ func TestCheckSkipsTheMinimumForADevelopmentBuild(t *testing.T) {
 			}
 			if got := buf.String(); got != tt.wantWarning {
 				t.Fatalf("version %q: CheckForVersion: warnings = %q, want %q", tt.cliVersion, got, tt.wantWarning)
+			}
+		})
+	}
+}
+
+func TestCheckProject(t *testing.T) {
+	oldVersion := version.Version
+	oldWarnings := warnings
+	t.Cleanup(func() {
+		version.Version = oldVersion
+		warnings = oldWarnings
+	})
+
+	minJSON := `{"min_cli_version": "0.6.0"}`
+	highMinJSON := `{"min_cli_version": "99.0.0"}`
+
+	tests := []struct {
+		name         string
+		cliVersion   string
+		umonoJSON    *string
+		wantErr      bool
+		wantErrIs    error
+		wantErrParts []string
+		wantWarning  string
+	}{
+		{
+			name:         "cli below the project minimum",
+			cliVersion:   "0.5.0",
+			umonoJSON:    &minJSON,
+			wantErr:      true,
+			wantErrIs:    ErrCLIBelowProjectMinimum,
+			wantErrParts: []string{CLIUpgradeURL, "0.6.0"},
+		},
+		{
+			name:       "cli equal to the project minimum",
+			cliVersion: "0.6.0",
+			umonoJSON:  &minJSON,
+		},
+		{
+			name:       "cli above the project minimum",
+			cliVersion: "0.7.1",
+			umonoJSON:  &minJSON,
+		},
+		{
+			name:       "no umono.json means no minimum",
+			cliVersion: "0.5.0",
+		},
+		{
+			name:       "unreadable umono.json is not a version error",
+			cliVersion: "0.5.0",
+			umonoJSON:  func() *string { s := "not json"; return &s }(),
+			wantErr:    true,
+		},
+		{
+			name:        "development build skips the minimum",
+			cliVersion:  "0.0.0-dev",
+			umonoJSON:   &highMinJSON,
+			wantWarning: "warning: development build v0.0.0-dev skips the minimum CLI version check (the project requires 99.0.0)\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.umonoJSON != nil {
+				path := filepath.Join(dir, "umono.json")
+				if err := os.WriteFile(path, []byte(*tt.umonoJSON), 0o644); err != nil {
+					t.Fatalf("write %s: %v", path, err)
+				}
+			}
+
+			version.Version = tt.cliVersion
+
+			buf := &bytes.Buffer{}
+			warnings = buf
+
+			err := CheckProject(dir)
+
+			switch {
+			case tt.wantErrIs != nil:
+				if err == nil {
+					t.Fatalf("CheckProject(%q) = nil, want an error wrapping %v", dir, tt.wantErrIs)
+				}
+				if !errors.Is(err, tt.wantErrIs) {
+					t.Fatalf("CheckProject(%q) = %v, want an error wrapping %v", dir, err, tt.wantErrIs)
+				}
+				for _, part := range tt.wantErrParts {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("CheckProject(%q) = %v, want the error to contain %q", dir, err, part)
+					}
+				}
+			case tt.wantErr:
+				if err == nil {
+					t.Fatalf("CheckProject(%q) = nil, want an error", dir)
+				}
+				if errors.Is(err, ErrCLIBelowProjectMinimum) {
+					t.Fatalf("CheckProject(%q) = %v, want an error that does not wrap %v", dir, err, ErrCLIBelowProjectMinimum)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("CheckProject(%q) = %v, want nil", dir, err)
+				}
+			}
+
+			if got := buf.String(); got != tt.wantWarning {
+				t.Errorf("CheckProject(%q): warnings = %q, want %q", dir, got, tt.wantWarning)
 			}
 		})
 	}
