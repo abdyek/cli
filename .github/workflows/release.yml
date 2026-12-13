@@ -60,7 +60,8 @@ jobs:
           retention-days: 1
 
   # The only job with write access. It runs no build tool, it opens the
-  # release with the files the build job produced.
+  # release as a draft with the files the build job produced. The draft is
+  # signed and published by hand, so the workflow never publishes it.
   release:
     needs: [test, build]
     runs-on: ubuntu-latest
@@ -73,13 +74,13 @@ jobs:
           name: release
           path: release
 
-      - name: Create the release
+      - name: Create the release as a draft
         working-directory: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" --verify-tag --title "$TAG" \
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" \
             --notes-file CHANGELOG.md \
             ./*.tar.gz checksums.txt
