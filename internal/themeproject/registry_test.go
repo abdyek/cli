@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/umono-cms/themecore"
+	"github.com/umono-cms/trust"
 )
 
 // TestParseRegistryURL checks that ParseRegistryURL accepts only http and
@@ -218,8 +218,8 @@ func TestEnsureContractBadSignature(t *testing.T) {
 	if !errors.Is(err, ErrContractNotVerified) {
 		t.Fatalf("EnsureContract() err = %v, want ErrContractNotVerified", err)
 	}
-	if !errors.Is(err, themecore.ErrContractSignature) {
-		t.Fatalf("EnsureContract() err = %v, want themecore.ErrContractSignature", err)
+	if !errors.Is(err, trust.ErrSignature) {
+		t.Fatalf("EnsureContract() err = %v, want trust.ErrSignature", err)
 	}
 	if errors.Is(err, ErrRegistryUnreachable) {
 		t.Fatalf("EnsureContract() err = %v, want it to not be ErrRegistryUnreachable", err)
