@@ -46,6 +46,8 @@ github.com/umono-cms/crypto v0.1.0 h1:xKKlLKxroXVIf4oUecWneaTh1NX3TuO3QKaMwMUt9d
 github.com/umono-cms/crypto v0.1.0/go.mod h1:SPx8bAPC9Z2GzcwJTti4vO2yqeziTRzb0S91BGCFn5g=
 github.com/umono-cms/themecore v0.3.0 h1:Futp/n9c1rxyJV1EjFiRXD19xewiH4G4nVREmegwzXM=
 github.com/umono-cms/themecore v0.3.0/go.mod h1:ZI/3OBLosHP+TPnj1fGVLaXaqDJv7A+ikkpmSAPIjdM=
+github.com/umono-cms/trust v0.1.0 h1:uPSt86xb5yMKNOgKwIyHWtiqusDlABCfHUVyNxXV2f0=
+github.com/umono-cms/trust v0.1.0/go.mod h1:CBLudI7vIr6Zic+/3oNl5LC9qcxtaJA+gB/UVS6QAEI=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
 golang.org/x/crypto v0.50.0 h1:zO47/JPrL6vsNkINmLoo/PH1gcxpls50DNogFvB5ZGI=
 golang.org/x/crypto v0.50.0/go.mod h1:3muZ7vA7PBCE6xgPX7nkzzjiUq87kRItoJQM1Yo8S+Q=

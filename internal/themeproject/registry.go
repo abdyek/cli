@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/umono-cms/themecore"
+	"github.com/umono-cms/trust"
 )
 
 var (
@@ -120,7 +120,7 @@ func EnsureContract(ctx context.Context, projectDir, ref string, r Registry) (st
 	if err != nil {
 		return "", err
 	}
-	if err := themecore.VerifyContractSignature(b, sig, ref); err != nil {
+	if err := trust.Contract().Verify(b, sig, ref); err != nil {
 		return "", fmt.Errorf("%s: %w (%s): %w", ref, ErrContractNotVerified, r.Host(), err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
