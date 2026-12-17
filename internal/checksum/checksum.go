@@ -2,11 +2,11 @@ package checksum
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"strings"
 )
@@ -21,20 +21,6 @@ func NewVerifier() *Verifier {
 	}
 }
 
-func (v *Verifier) LoadFromURL(url string) error {
-	resp, err := http.Get(url)
-	if err != nil {
-		return fmt.Errorf("failed to download checksums: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to download checksums: HTTP %d", resp.StatusCode)
-	}
-
-	return v.parseChecksums(resp.Body)
-}
-
 func (v *Verifier) LoadFromFile(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -43,6 +29,12 @@ func (v *Verifier) LoadFromFile(path string) error {
 	defer file.Close()
 
 	return v.parseChecksums(file)
+}
+
+// LoadFromBytes parses data, the bytes of a checksums.txt that the caller
+// has already downloaded within its size limit.
+func (v *Verifier) LoadFromBytes(data []byte) error {
+	return v.parseChecksums(bytes.NewReader(data))
 }
 
 func (v *Verifier) parseChecksums(r io.Reader) error {

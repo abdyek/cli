@@ -14,6 +14,7 @@ import (
 	"github.com/umono-cms/cli/internal/umonoproject"
 	"github.com/umono-cms/cli/internal/version"
 	"github.com/umono-cms/themecore"
+	"github.com/umono-cms/trust"
 )
 
 func releaseFiles(binary, min string) map[string][]byte {
@@ -24,10 +25,23 @@ func releaseFiles(binary, min string) map[string][]byte {
 	}
 }
 
+// fakeClient returns a client of a fake GitHub API that serves a valid
+// release with files.
 func fakeClient(t *testing.T, files map[string][]byte) *download.Client {
 	t.Helper()
-	srv := downloadtest.New(t, "v0.9.0", files)
-	client, err := download.NewClientWithURL(srv.URL)
+	return fakeClientWith(t, files, downloadtest.Options{})
+}
+
+// fakeClientWith returns a client of a fake GitHub API that serves a
+// release with files, broken as opts says.
+func fakeClientWith(t *testing.T, files map[string][]byte, opts downloadtest.Options) *download.Client {
+	t.Helper()
+	srv := downloadtest.NewWith(t, "v0.9.0", files, opts)
+	verifier, err := trust.NewReleaseVerifier(srv.PublicKey)
+	if err != nil {
+		t.Fatalf("NewReleaseVerifier: %v", err)
+	}
+	client, err := download.NewClientWithURL(srv.URL, verifier)
 	if err != nil {
 		t.Fatalf("NewClientWithURL: %v", err)
 	}
@@ -78,6 +92,22 @@ func TestEnsureSetsTheServerUp(t *testing.T) {
 	}
 	if created {
 		t.Fatalf("created = true, want false")
+	}
+}
+
+func TestEnsureRefusesAnUnsignedRelease(t *testing.T) {
+	project := t.TempDir()
+
+	created, err := Ensure(project, fakeClientWith(t, releaseFiles("binary", "0.0.0"), downloadtest.Options{Unsigned: true}))
+	if !errors.Is(err, download.ErrNoSignature) {
+		t.Fatalf("err = %v, want errors.Is download.ErrNoSignature", err)
+	}
+	if created {
+		t.Fatalf("created = true, want false")
+	}
+
+	if _, err := os.Stat(Dir(project)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("os.Stat(%s): err = %v, want fs.ErrNotExist", Dir(project), err)
 	}
 }
 
@@ -207,6 +237,30 @@ func TestUpdateKeepsTheDatabase(t *testing.T) {
 	}
 	if got, want := readFile(t, dbPath), "data"; got != want {
 		t.Fatalf("umono.db content = %q, want %q", got, want)
+	}
+}
+
+func TestUpdateRefusesAnUnsignedRelease(t *testing.T) {
+	project := t.TempDir()
+	if _, err := Ensure(project, fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+
+	binaryPath := filepath.Join(Dir(project), "umono")
+	manifestPath := filepath.Join(Dir(project), "umono.json")
+	binaryBefore := readFile(t, binaryPath)
+	manifestBefore := readFile(t, manifestPath)
+
+	err := Update(project, fakeClientWith(t, releaseFiles("new", "0.0.0"), downloadtest.Options{Unsigned: true}))
+	if !errors.Is(err, download.ErrNoSignature) {
+		t.Fatalf("err = %v, want errors.Is download.ErrNoSignature", err)
+	}
+
+	if got := readFile(t, binaryPath); got != binaryBefore {
+		t.Fatalf("umono content = %q, want %q", got, binaryBefore)
+	}
+	if got := readFile(t, manifestPath); got != manifestBefore {
+		t.Fatalf("umono.json content = %q, want %q", got, manifestBefore)
 	}
 }
 

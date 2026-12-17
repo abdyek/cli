@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/umono-cms/cli/internal/download/downloadtest"
 	"github.com/umono-cms/cli/internal/umonoproject"
 	"github.com/umono-cms/cli/internal/version"
+	"github.com/umono-cms/trust"
 )
 
 const builtTemplate = `schema = 'https://umono.dev/schemas/theme-built/v1'
@@ -364,14 +366,123 @@ func releaseFiles(min string) map[string][]byte {
 	}
 }
 
-func TestCreateWithDownloadsTheLatestRelease(t *testing.T) {
-	srv := downloadtest.New(t, "v0.9.0", releaseFiles("0.0.0"))
-	client, err := download.NewClientWithURL(srv.URL)
+// fakeClient returns a client of the fake GitHub API of srv that verifies
+// releases with the key that signed them.
+func fakeClient(t *testing.T, srv *downloadtest.Server) *download.Client {
+	t.Helper()
+	verifier, err := trust.NewReleaseVerifier(srv.PublicKey)
+	if err != nil {
+		t.Fatalf("NewReleaseVerifier: %v", err)
+	}
+	client, err := download.NewClientWithURL(srv.URL, verifier)
 	if err != nil {
 		t.Fatalf("NewClientWithURL: %v", err)
 	}
+	return client
+}
+
+// unverifiedArchiveName is the name of the archive of the v0.9.0 release in
+// the fake releases of unverifiedReleases.
+var unverifiedArchiveName = downloadtest.ArchiveName("v0.9.0")
+
+// unverifiedReleases are fake releases of v0.9.0 that each fail one check:
+// the signature, checksums.txt or the size of a response.
+var unverifiedReleases = []struct {
+	name         string
+	opts         downloadtest.Options
+	want         error    // errors.Is target
+	wantMsg      string   // the error contains it; "" checks nothing
+	notRequested []string // files of the release that must not be downloaded
+}{
+	{
+		name:         "no signature",
+		opts:         downloadtest.Options{Unsigned: true},
+		want:         download.ErrNoSignature,
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "signature by another key",
+		opts:         downloadtest.Options{OtherKey: true},
+		want:         download.ErrSignature,
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "signature of another release",
+		opts:         downloadtest.Options{SignedRelease: "umono@v0.8.0"},
+		want:         download.ErrSignatureOtherRelease,
+		wantMsg:      "umono@v0.8.0",
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "no checksums.txt",
+		opts:         downloadtest.Options{NoChecksums: true},
+		want:         download.ErrNoChecksums,
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "umono.json not in checksums.txt",
+		opts:         downloadtest.Options{Unlisted: []string{"umono.json"}},
+		want:         download.ErrNotInChecksums,
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "umono.json does not match",
+		opts:         downloadtest.Options{Tampered: []string{"umono.json"}},
+		want:         download.ErrChecksumMismatch,
+		notRequested: []string{unverifiedArchiveName},
+	},
+	{
+		name:         "archive not in checksums.txt",
+		opts:         downloadtest.Options{Unlisted: []string{unverifiedArchiveName}},
+		want:         download.ErrNotInChecksums,
+		notRequested: []string{unverifiedArchiveName},
+	},
+	{
+		name: "archive does not match",
+		opts: downloadtest.Options{Tampered: []string{unverifiedArchiveName}},
+		want: download.ErrChecksumMismatch,
+	},
+	{
+		name:         "release JSON too large",
+		opts:         downloadtest.Options{Oversized: downloadtest.ReleaseJSON},
+		want:         download.ErrTooLarge,
+		wantMsg:      "the release information from GitHub is larger than its limit of 1 MiB",
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "checksums.txt too large",
+		opts:         downloadtest.Options{Oversized: "checksums.txt"},
+		want:         download.ErrTooLarge,
+		wantMsg:      "checksums.txt is larger than its limit of 64 KiB",
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "signature too large",
+		opts:         downloadtest.Options{Oversized: "checksums.txt.minisig"},
+		want:         download.ErrTooLarge,
+		wantMsg:      "checksums.txt.minisig is larger than its limit of 4 KiB",
+		notRequested: []string{unverifiedArchiveName, "umono.json"},
+	},
+	{
+		name:         "umono.json too large",
+		opts:         downloadtest.Options{Oversized: "umono.json"},
+		want:         download.ErrTooLarge,
+		wantMsg:      "umono.json is larger than its limit of 1 MiB",
+		notRequested: []string{unverifiedArchiveName},
+	},
+	{
+		name:    "archive too large",
+		opts:    downloadtest.Options{Oversized: unverifiedArchiveName},
+		want:    download.ErrTooLarge,
+		wantMsg: unverifiedArchiveName + " is larger than its limit of 100 MiB",
+	},
+}
+
+func TestCreateWithDownloadsTheLatestRelease(t *testing.T) {
+	srv := downloadtest.New(t, "v0.9.0", releaseFiles("0.0.0"))
+	client := fakeClient(t, srv)
 	dir := t.TempDir()
-	err = CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
+	err := CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
 	if err != nil {
 		t.Fatalf("CreateWith: %v", err)
 	}
@@ -395,12 +506,9 @@ func TestCreateWithStopsOnAnOldCLI(t *testing.T) {
 	})
 
 	srv := downloadtest.New(t, "v0.9.0", releaseFiles("99.0.0"))
-	client, err := download.NewClientWithURL(srv.URL)
-	if err != nil {
-		t.Fatalf("NewClientWithURL: %v", err)
-	}
+	client := fakeClient(t, srv)
 	dir := t.TempDir()
-	err = CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
+	err := CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
 	if err == nil {
 		t.Fatalf("CreateWith returned nil, want non-nil")
 	}
@@ -410,14 +518,14 @@ func TestCreateWithStopsOnAnOldCLI(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(dir, "umono")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("os.Stat umono: err = %v, want fs.ErrNotExist", statErr)
 	}
+	if srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
+		t.Fatalf("the archive was requested, want it not requested")
+	}
 }
 
 func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 	srv := downloadtest.New(t, "v0.9.0", releaseFiles("0.0.0"))
-	client, err := download.NewClientWithURL(srv.URL)
-	if err != nil {
-		t.Fatalf("NewClientWithURL: %v", err)
-	}
+	client := fakeClient(t, srv)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "umono"), []byte("old binary"), 0o755); err != nil {
 		t.Fatalf("write umono: %v", err)
@@ -433,5 +541,94 @@ func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 	}
 	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(releaseFiles("0.0.0")["umono.json"]); got != want {
 		t.Fatalf("umono.json content = %q, want %q", got, want)
+	}
+}
+
+func TestCreateWithRefusesAnUnverifiedRelease(t *testing.T) {
+	for _, tc := range unverifiedReleases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := downloadtest.NewWith(t, "v0.9.0", releaseFiles("0.0.0"), tc.opts)
+			client := fakeClient(t, srv)
+			dir := t.TempDir()
+
+			err := CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
+			if err == nil {
+				t.Fatalf("CreateWith returned nil, want non-nil")
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want it to wrap %v", err, tc.want)
+			}
+			if tc.wantMsg != "" && !strings.Contains(err.Error(), tc.wantMsg) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.wantMsg)
+			}
+
+			entries, readErr := os.ReadDir(dir)
+			if readErr != nil {
+				t.Fatalf("ReadDir: %v", readErr)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("the project directory holds %d files, want none", len(entries))
+			}
+
+			for _, name := range tc.notRequested {
+				if srv.Requested(name) {
+					t.Errorf("%s was requested, want it not requested", name)
+				}
+			}
+		})
+	}
+}
+
+func TestUpgradeWithRefusesAnUnverifiedRelease(t *testing.T) {
+	for _, tc := range unverifiedReleases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := downloadtest.NewWith(t, "v0.9.0", releaseFiles("0.0.0"), tc.opts)
+			client := fakeClient(t, srv)
+			dir := t.TempDir()
+
+			oldManifest := `{"min_cli_version": "0.0.0", "theme_api_current": 1, "theme_api_min": 1}`
+			if err := os.WriteFile(filepath.Join(dir, "umono"), []byte("old binary"), 0o755); err != nil {
+				t.Fatalf("write umono: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "umono.json"), []byte(oldManifest), 0o644); err != nil {
+				t.Fatalf("write umono.json: %v", err)
+			}
+
+			err := UpgradeWith(client, dir, false)
+			if err == nil {
+				t.Fatalf("UpgradeWith returned nil, want non-nil")
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want it to wrap %v", err, tc.want)
+			}
+			if tc.wantMsg != "" && !strings.Contains(err.Error(), tc.wantMsg) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.wantMsg)
+			}
+
+			if got, want := readFile(t, filepath.Join(dir, "umono")), "old binary"; got != want {
+				t.Fatalf("umono content = %q, want %q", got, want)
+			}
+			if got, want := readFile(t, filepath.Join(dir, "umono.json")), oldManifest; got != want {
+				t.Fatalf("umono.json content = %q, want %q", got, want)
+			}
+
+			entries, readErr := os.ReadDir(dir)
+			if readErr != nil {
+				t.Fatalf("ReadDir: %v", readErr)
+			}
+			names := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			if want := []string{"umono", "umono.json"}; !slices.Equal(names, want) {
+				t.Fatalf("the project directory holds %v, want %v", names, want)
+			}
+
+			for _, name := range tc.notRequested {
+				if srv.Requested(name) {
+					t.Errorf("%s was requested, want it not requested", name)
+				}
+			}
+		})
 	}
 }

@@ -29,22 +29,27 @@ func Create(cmd *cobra.Command, project Project) error {
 }
 
 // CreateWith creates project with the latest release of client.
+//
+// The release is installed only when its checksums.txt verifies with its
+// signature for its tag and its umono.json and its archive verify with
+// checksums.txt. Otherwise nothing is installed or changed.
 func CreateWith(client *download.Client, project Project) error {
-	result, err := compatibility.Check(client)
-	if err != nil {
-		return fmt.Errorf("failed to check compatibility: %w", err)
-	}
-
-	if !result.Compatible {
-		return fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
-	}
-
-	releaseInfo, err := client.GetLatestRelease()
+	release, err := client.LatestRelease()
 	if err != nil {
 		return fmt.Errorf("failed to fetch release: %w", err)
 	}
 
-	if err := client.DownloadAndExtract(releaseInfo, project.Path); err != nil {
+	verified, err := client.Verify(release)
+	if err != nil {
+		return err
+	}
+
+	result := compatibility.Check(verified.Manifest, verified.Tag)
+	if !result.Compatible {
+		return fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
+	}
+
+	if err := client.DownloadAndExtract(verified, project.Path); err != nil {
 		return err
 	}
 
@@ -94,6 +99,10 @@ func Upgrade(projectPath string, allowThemeBreak bool) error {
 
 // UpgradeWith upgrades the project at projectPath to the latest release of
 // client.
+//
+// The release is installed only when its checksums.txt verifies with its
+// signature for its tag and its umono.json and its archive verify with
+// checksums.txt. Otherwise nothing is installed or changed.
 func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bool) error {
 	if _, err := umonoproject.Detect(projectPath); err != nil {
 		return err
@@ -103,21 +112,22 @@ func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bo
 		return fmt.Errorf("no Umono binary found in %s", projectPath)
 	}
 
-	result, err := compatibility.Check(client)
-	if err != nil {
-		return fmt.Errorf("failed to check compatibility: %w", err)
-	}
-
-	if !result.Compatible {
-		return fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
-	}
-
-	releaseInfo, err := client.GetLatestRelease()
+	release, err := client.LatestRelease()
 	if err != nil {
 		return fmt.Errorf("failed to fetch release: %w", err)
 	}
 
-	fmt.Printf("📦 Latest version: %s\n", releaseInfo.Version)
+	fmt.Printf("📦 Latest version: %s\n", release.Tag)
+
+	verified, err := client.Verify(release)
+	if err != nil {
+		return err
+	}
+
+	result := compatibility.Check(verified.Manifest, verified.Tag)
+	if !result.Compatible {
+		return fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
+	}
 
 	tmpDir, err := os.MkdirTemp("", "umono-upgrade-*")
 	if err != nil {
@@ -125,7 +135,7 @@ func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bo
 	}
 	defer os.RemoveAll(tmpDir)
 
-	if err := client.DownloadAndExtract(releaseInfo, tmpDir); err != nil {
+	if err := client.DownloadAndExtract(verified, tmpDir); err != nil {
 		return err
 	}
 

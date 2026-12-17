@@ -53,41 +53,18 @@ type CheckResult struct {
 	UmonoVersion  string
 }
 
-func Check(client *download.Client) (*CheckResult, error) {
-	manifest, err := client.GetManifest()
-	if err != nil {
-		return nil, fmt.Errorf("failed to check compatibility: %w", err)
-	}
-
-	releaseInfo, err := client.GetLatestRelease()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get release info: %w", err)
-	}
-
-	compatible := compatibleWith(manifest.MinCLIVersion, "Umono "+releaseInfo.Version)
+// Check compares the CLI with the min_cli_version of m, the umono.json of
+// the Umono release umonoVersion, which download.Client.Verify verified with
+// the release's checksums.txt and signature.
+func Check(m download.Manifest, umonoVersion string) *CheckResult {
+	compatible := compatibleWith(m.MinCLIVersion, "Umono "+umonoVersion)
 
 	return &CheckResult{
 		Compatible:    compatible,
 		CLIVersion:    version.Version,
-		MinCLIVersion: manifest.MinCLIVersion,
-		UmonoVersion:  releaseInfo.Version,
-	}, nil
-}
-
-func CheckForVersion(client *download.Client, umonoVersion string) (*CheckResult, error) {
-	manifest, err := client.GetManifestForVersion(umonoVersion)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check compatibility: %w", err)
-	}
-
-	compatible := compatibleWith(manifest.MinCLIVersion, "Umono "+umonoVersion)
-
-	return &CheckResult{
-		Compatible:    compatible,
-		CLIVersion:    version.Version,
-		MinCLIVersion: manifest.MinCLIVersion,
+		MinCLIVersion: m.MinCLIVersion,
 		UmonoVersion:  umonoVersion,
-	}, nil
+	}
 }
 
 // CheckProject reads umono.json at the root of the Umono project dir and
