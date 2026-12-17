@@ -14,6 +14,7 @@ import (
 	"github.com/umono-cms/cli/internal/umonoproject"
 	"github.com/umono-cms/cli/internal/version"
 	"github.com/umono-cms/themecore"
+	"github.com/umono-cms/trust"
 )
 
 func releaseFiles(binary, min string) map[string][]byte {
@@ -27,7 +28,11 @@ func releaseFiles(binary, min string) map[string][]byte {
 func fakeClient(t *testing.T, files map[string][]byte) *download.Client {
 	t.Helper()
 	srv := downloadtest.New(t, "v0.9.0", files)
-	client, err := download.NewClientWithURL(srv.URL)
+	verifier, err := trust.NewReleaseVerifier(srv.PublicKey)
+	if err != nil {
+		t.Fatalf("NewReleaseVerifier: %v", err)
+	}
+	client, err := download.NewClientWithURL(srv.URL, verifier)
 	if err != nil {
 		t.Fatalf("NewClientWithURL: %v", err)
 	}

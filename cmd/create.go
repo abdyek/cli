@@ -19,6 +19,7 @@ var createCmd = &cobra.Command{
 
 This command will:
   - Download the latest Umono release for your platform
+  - Verify the release's signature and checksums; an unverified release is not installed
   - Extract it to a new directory
   - Set up initial configuration with your credentials
 

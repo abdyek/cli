@@ -1,12 +1,18 @@
 // Package downloadtest serves a fake GitHub API with Umono releases, so the
-// tests of the commands that download Umono do not go to GitHub.
+// tests of the commands that download Umono do not go to GitHub. The releases
+// are signed like real Umono releases: New generates a minisign key pair and
+// signs checksums.txt with it, and Server.PublicKey holds the public key of
+// that key pair.
 package downloadtest
 
 import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -15,21 +21,30 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/blake2b"
 )
 
 // Server is a fake GitHub API of umono-cms/umono with one release, which is
-// also the latest.
+// also the latest. The release is signed like a real Umono release, with a
+// minisign key that New generates.
 type Server struct {
 	*httptest.Server
 	// Tag is the release's tag, for example "v0.9.0".
 	Tag string
+	// PublicKey is the second line of the minisign .pub file of the test
+	// key that signs checksums.txt. A test verifies the release with
+	// trust.NewReleaseVerifier(PublicKey).
+	PublicKey string
 }
 
-// New starts a fake GitHub API whose latest release tag has three assets:
+// New starts a fake GitHub API whose latest release tag has four assets:
 // the archive of files for this platform (runtime.GOOS and runtime.GOARCH),
-// checksums.txt with the archive's SHA-256, and umono.json, the file of that
-// name in files ("{}" without one). The server is closed at the end of the
-// test.
+// checksums.txt with the SHA-256 of the archive and of umono.json,
+// checksums.txt.minisig, the minisign signature of checksums.txt, and
+// umono.json, the file of that name in files ("{}" without one). New
+// generates the minisign key pair that signs checksums.txt; its public key is
+// in Server.PublicKey. The server is closed at the end of the test.
 func New(t testing.TB, tag string, files map[string][]byte) *Server {
 	t.Helper()
 
@@ -41,18 +56,38 @@ func New(t testing.TB, tag string, files map[string][]byte) *Server {
 		t.Fatalf("downloadtest: build archive: %v", err)
 	}
 
-	sum := sha256.Sum256(archiveBytes)
-	checksumsData := []byte(hex.EncodeToString(sum[:]) + "  " + archiveName + "\n")
-
 	umonoJSON, ok := files["umono.json"]
 	if !ok {
 		umonoJSON = []byte("{}")
 	}
 
+	var keyID [8]byte
+	if _, err := rand.Read(keyID[:]); err != nil {
+		t.Fatalf("downloadtest: read key id: %v", err)
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("downloadtest: generate key: %v", err)
+	}
+
+	publicKey := make([]byte, 0, 42)
+	publicKey = append(publicKey, "Ed"...)
+	publicKey = append(publicKey, keyID[:]...)
+	publicKey = append(publicKey, pub...)
+
+	archiveSum := sha256.Sum256(archiveBytes)
+	jsonSum := sha256.Sum256(umonoJSON)
+	checksumsData := []byte(hex.EncodeToString(archiveSum[:]) + "  " + archiveName + "\n" +
+		hex.EncodeToString(jsonSum[:]) + "  umono.json\n")
+
+	signature := sign(keyID, priv, checksumsData, "release umono@"+tag)
+
 	mux := http.NewServeMux()
 	srv := &Server{
-		Server: httptest.NewServer(mux),
-		Tag:    tag,
+		Server:    httptest.NewServer(mux),
+		Tag:       tag,
+		PublicKey: base64.StdEncoding.EncodeToString(publicKey),
 	}
 
 	releaseBody, err := buildReleaseJSON(srv.URL, tag, archiveName, int64(len(archiveBytes)))
@@ -81,6 +116,8 @@ func New(t testing.TB, tag string, files map[string][]byte) *Server {
 			_, _ = w.Write(archiveBytes)
 		case "checksums.txt":
 			_, _ = w.Write(checksumsData)
+		case "checksums.txt.minisig":
+			_, _ = w.Write(signature)
 		case "umono.json":
 			_, _ = w.Write(umonoJSON)
 		default:
@@ -93,6 +130,19 @@ func New(t testing.TB, tag string, files map[string][]byte) *Server {
 	})
 
 	return srv
+}
+
+// sign returns a minisign signature file of file with the trusted comment
+// trusted: the Ed25519 signature of the BLAKE2b-512 hash of file ("ED").
+func sign(keyID [8]byte, priv ed25519.PrivateKey, file []byte, trusted string) []byte {
+	hash := blake2b.Sum512(file)
+	sig := ed25519.Sign(priv, hash[:])
+	raw := append(append([]byte("ED"), keyID[:]...), sig...)
+	global := ed25519.Sign(priv, append(append([]byte{}, sig...), trusted...))
+	return []byte("untrusted comment: downloadtest\n" +
+		base64.StdEncoding.EncodeToString(raw) + "\n" +
+		"trusted comment: " + trusted + "\n" +
+		base64.StdEncoding.EncodeToString(global) + "\n")
 }
 
 func platformNames() (string, string) {
@@ -174,6 +224,7 @@ func buildReleaseJSON(serverURL, tag, archiveName string, archiveSize int64) ([]
 		Assets: []asset{
 			{Name: archiveName, BrowserDownloadURL: serverURL + "/download/" + archiveName, Size: archiveSize},
 			{Name: "checksums.txt", BrowserDownloadURL: serverURL + "/download/checksums.txt"},
+			{Name: "checksums.txt.minisig", BrowserDownloadURL: serverURL + "/download/checksums.txt.minisig"},
 			{Name: "umono.json", BrowserDownloadURL: serverURL + "/download/umono.json"},
 		},
 	})

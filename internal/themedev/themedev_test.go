@@ -20,6 +20,7 @@ import (
 	"github.com/umono-cms/cli/internal/download/downloadtest"
 	"github.com/umono-cms/cli/internal/themeproject"
 	"github.com/umono-cms/themecore"
+	"github.com/umono-cms/trust"
 )
 
 // TestMain runs the test binary as a fake Umono of .dev/server when
@@ -89,7 +90,11 @@ func fakeRelease(t *testing.T) *download.Client {
 		"umono.json":   []byte(fmt.Sprintf(`{"min_cli_version": "0.0.0", "theme_api_current": %d, "theme_api_min": %d}`, themecore.ThemeAPICurrent(), themecore.ThemeAPIMin())),
 	}
 	srv := downloadtest.New(t, "v0.9.0", files)
-	client, err := download.NewClientWithURL(srv.URL)
+	verifier, err := trust.NewReleaseVerifier(srv.PublicKey)
+	if err != nil {
+		t.Fatalf("NewReleaseVerifier: %v", err)
+	}
+	client, err := download.NewClientWithURL(srv.URL, verifier)
 	if err != nil {
 		t.Fatalf("NewClientWithURL: %v", err)
 	}

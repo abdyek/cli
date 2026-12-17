@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/umono-cms/cli/internal/download"
-	"github.com/umono-cms/cli/internal/download/downloadtest"
 	"github.com/umono-cms/cli/internal/version"
 )
 
@@ -100,17 +99,6 @@ func TestIsRelease(t *testing.T) {
 }
 
 func TestCheckSkipsTheMinimumForADevelopmentBuild(t *testing.T) {
-	files := map[string][]byte{
-		"umono.json": []byte(`{"min_cli_version": "99.0.0", "theme_api_current": 1, "theme_api_min": 1}`),
-	}
-
-	srv := downloadtest.New(t, "v0.9.0", files)
-
-	client, err := download.NewClientWithURL(srv.URL)
-	if err != nil {
-		t.Fatalf("NewClientWithURL(%q): %v", srv.URL, err)
-	}
-
 	oldVersion := version.Version
 	oldWarnings := warnings
 	t.Cleanup(func() {
@@ -145,29 +133,12 @@ func TestCheckSkipsTheMinimumForADevelopmentBuild(t *testing.T) {
 			buf := &bytes.Buffer{}
 			warnings = buf
 
-			result, err := Check(client)
-			if err != nil {
-				t.Fatalf("version %q: Check: %v", tt.cliVersion, err)
-			}
+			result := Check(download.Manifest{MinCLIVersion: "99.0.0"}, "v0.9.0")
 			if result.Compatible != tt.want {
 				t.Fatalf("version %q: Check: Compatible = %v, want %v", tt.cliVersion, result.Compatible, tt.want)
 			}
 			if got := buf.String(); got != tt.wantWarning {
 				t.Fatalf("version %q: Check: warnings = %q, want %q", tt.cliVersion, got, tt.wantWarning)
-			}
-
-			buf = &bytes.Buffer{}
-			warnings = buf
-
-			result, err = CheckForVersion(client, "v0.9.0")
-			if err != nil {
-				t.Fatalf("version %q: CheckForVersion: %v", tt.cliVersion, err)
-			}
-			if result.Compatible != tt.want {
-				t.Fatalf("version %q: CheckForVersion: Compatible = %v, want %v", tt.cliVersion, result.Compatible, tt.want)
-			}
-			if got := buf.String(); got != tt.wantWarning {
-				t.Fatalf("version %q: CheckForVersion: warnings = %q, want %q", tt.cliVersion, got, tt.wantWarning)
 			}
 		})
 	}

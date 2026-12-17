@@ -11,10 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"github.com/google/go-github/v68/github"
-	"github.com/umono-cms/cli/internal/checksum"
+	"github.com/umono-cms/trust"
 )
 
 const (
@@ -23,50 +24,61 @@ const (
 )
 
 type Client struct {
-	gh       *github.Client
-	verifier *checksum.Verifier
+	gh      *github.Client
+	release *trust.ReleaseVerifier
+	http    *http.Client
 }
 
 func NewClient() *Client {
 	return &Client{
-		gh:       github.NewClient(nil),
-		verifier: checksum.NewVerifier(),
+		gh:      newGitHubClient(),
+		release: trust.Release(),
+		http:    http.DefaultClient,
 	}
 }
 
 // NewClientWithURL returns a client of the GitHub API at apiURL instead of
-// api.github.com, for example a fake one in tests.
-func NewClientWithURL(apiURL string) (*Client, error) {
+// api.github.com that verifies release signatures with release, for example a
+// fake API and a test key in tests; production code uses NewClient.
+func NewClientWithURL(apiURL string, release *trust.ReleaseVerifier) (*Client, error) {
 	u, err := url.Parse(strings.TrimSuffix(apiURL, "/") + "/")
 	if err != nil {
 		return nil, err
 	}
-	gh := github.NewClient(nil)
+	gh := newGitHubClient()
 	gh.BaseURL = u
-	return &Client{gh: gh, verifier: checksum.NewVerifier()}, nil
+	return &Client{gh: gh, release: release, http: http.DefaultClient}, nil
 }
 
-type ReleaseInfo struct {
-	Version      string
-	AssetName    string
-	AssetURL     string
-	AssetSize    int64
-	ChecksumURL  string
-	HasChecksums bool
+// newGitHubClient returns a client of the GitHub API whose responses are
+// limited in size.
+func newGitHubClient() *github.Client {
+	return github.NewClient(&http.Client{Transport: limitedTransport{base: http.DefaultTransport}})
 }
 
-func (c *Client) GetLatestRelease() (*ReleaseInfo, error) {
+// Release is a Umono release as GitHub's JSON lists it: its tag and the
+// download URLs of its files. Nothing of it is verified yet.
+type Release struct {
+	Tag    string
+	assets map[string]string // file name -> browser_download_url
+}
+
+// LatestRelease returns the latest release of umono-cms/umono; nothing of it
+// is verified yet.
+func (c *Client) LatestRelease() (*Release, error) {
 	ctx := context.Background()
 
 	release, _, err := c.gh.Repositories.GetLatestRelease(ctx, owner, repo)
 	if err != nil {
-		return nil, fmt.Errorf("could not get latest release: %w", err)
+		return nil, fmt.Errorf("could not get the latest release: %w", err)
 	}
 
-	return c.findAssetForPlatform(release)
+	return newRelease(release), nil
 }
 
-func (c *Client) GetReleaseByTag(tag string) (*ReleaseInfo, error) {
+// ReleaseByTag returns the release tag of umono-cms/umono; nothing of it is
+// verified yet.
+func (c *Client) ReleaseByTag(tag string) (*Release, error) {
 	ctx := context.Background()
 
 	release, _, err := c.gh.Repositories.GetReleaseByTag(ctx, owner, repo, tag)
@@ -74,116 +86,40 @@ func (c *Client) GetReleaseByTag(tag string) (*ReleaseInfo, error) {
 		return nil, fmt.Errorf("could not get release %s: %w", tag, err)
 	}
 
-	return c.findAssetForPlatform(release)
+	return newRelease(release), nil
 }
 
-func (c *Client) findAssetForPlatform(release *github.RepositoryRelease) (*ReleaseInfo, error) {
-	osName := runtime.GOOS
-	arch := runtime.GOARCH
-
-	platformName := platformToAssetName(osName, arch)
-
-	info := &ReleaseInfo{
-		Version: release.GetTagName(),
+// newRelease returns the release that GitHub's JSON describes.
+func newRelease(r *github.RepositoryRelease) *Release {
+	assets := make(map[string]string, len(r.Assets))
+	for _, asset := range r.Assets {
+		assets[asset.GetName()] = asset.GetBrowserDownloadURL()
 	}
 
-	for _, asset := range release.Assets {
-		if asset.GetName() == "checksums.txt" {
-			info.ChecksumURL = asset.GetBrowserDownloadURL()
-			info.HasChecksums = true
-			break
-		}
+	return &Release{
+		Tag:    r.GetTagName(),
+		assets: assets,
 	}
-
-	for _, asset := range release.Assets {
-		assetName := asset.GetName()
-
-		if strings.Contains(assetName, platformName) && strings.HasSuffix(assetName, ".tar.gz") {
-			info.AssetName = assetName
-			info.AssetURL = asset.GetBrowserDownloadURL()
-			info.AssetSize = int64(asset.GetSize())
-			return info, nil
-		}
-	}
-
-	return nil, fmt.Errorf("no asset found for platform: %s (%s)", platformName, release.GetTagName())
 }
 
-func (c *Client) DownloadAndExtract(info *ReleaseInfo, destDir string) error {
-	if info.HasChecksums && info.ChecksumURL != "" {
-		fmt.Println("🔐 Verifying checksums...")
-		if err := c.verifier.LoadFromURL(info.ChecksumURL); err != nil {
-			return fmt.Errorf("failed to load checksums: %w", err)
+// archiveName returns the name of the .tar.gz file of this platform
+// (runtime.GOOS and runtime.GOARCH), or an error naming the platform and the tag.
+func (r *Release) archiveName() (string, error) {
+	platformName := platformToAssetName(runtime.GOOS, runtime.GOARCH)
+
+	names := make([]string, 0, len(r.assets))
+	for name := range r.assets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		if strings.Contains(name, platformName) && strings.HasSuffix(name, ".tar.gz") {
+			return name, nil
 		}
-
-		if !c.verifier.HasChecksum(info.AssetName) {
-			return fmt.Errorf("no checksum found for %s in checksums.txt", info.AssetName)
-		}
 	}
 
-	tmpFile, err := os.CreateTemp("", "umono-*.tar.gz")
-	if err != nil {
-		return fmt.Errorf("failed to create temporary file: %w", err)
-	}
-	defer os.Remove(tmpFile.Name())
-	defer tmpFile.Close()
-
-	fmt.Printf("📦 Downloading %s (%s)...\n", info.AssetName, info.Version)
-	if err := downloadFile(info.AssetURL, tmpFile); err != nil {
-		return fmt.Errorf("download failed: %w", err)
-	}
-
-	if info.HasChecksums {
-		fmt.Printf("🔍 Verifying %s...\n", info.AssetName)
-		if err := c.verifier.VerifyFile(tmpFile.Name(), info.AssetName); err != nil {
-			if mismatchErr, ok := err.(*checksum.ChecksumMismatchError); ok {
-				return fmt.Errorf("❌ SECURITY WARNING: Checksum verification failed!\n"+
-					"   File: %s\n"+
-					"   Expected: %s\n"+
-					"   Got:      %s\n"+
-					"   The downloaded file may be corrupted or tampered with.",
-					mismatchErr.Filename, mismatchErr.Expected, mismatchErr.Actual)
-			}
-			return fmt.Errorf("checksum verification failed: %w", err)
-		}
-		fmt.Println("✅ Checksum verified")
-	} else {
-		fmt.Println("⚠️  Warning: No checksums available for this release")
-	}
-
-	if _, err := tmpFile.Seek(0, 0); err != nil {
-		return fmt.Errorf("failed to reset file pointer: %w", err)
-	}
-
-	fmt.Printf("📂 Extracting to %s...\n", destDir)
-	if err := extractTarGz(tmpFile, destDir); err != nil {
-		return fmt.Errorf("extraction failed: %w", err)
-	}
-
-	fmt.Println("✅ Download completed successfully!")
-	return nil
-}
-
-func (c *Client) DownloadAndExtractWithStrictVerification(info *ReleaseInfo, destDir string) error {
-	if !info.HasChecksums || info.ChecksumURL == "" {
-		return fmt.Errorf("strict verification enabled but no checksums available for release %s", info.Version)
-	}
-	return c.DownloadAndExtract(info, destDir)
-}
-
-func downloadFile(url string, dest io.Writer) error {
-	resp, err := http.Get(url)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP error: %s", resp.Status)
-	}
-
-	_, err = io.Copy(dest, resp.Body)
-	return err
+	return "", fmt.Errorf("no asset found for platform: %s (%s)", platformName, r.Tag)
 }
 
 func extractTarGz(src io.Reader, destDir string) error {

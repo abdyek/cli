@@ -15,6 +15,7 @@ import (
 	"github.com/umono-cms/cli/internal/download/downloadtest"
 	"github.com/umono-cms/cli/internal/umonoproject"
 	"github.com/umono-cms/cli/internal/version"
+	"github.com/umono-cms/trust"
 )
 
 const builtTemplate = `schema = 'https://umono.dev/schemas/theme-built/v1'
@@ -364,14 +365,26 @@ func releaseFiles(min string) map[string][]byte {
 	}
 }
 
-func TestCreateWithDownloadsTheLatestRelease(t *testing.T) {
-	srv := downloadtest.New(t, "v0.9.0", releaseFiles("0.0.0"))
-	client, err := download.NewClientWithURL(srv.URL)
+// fakeClient returns a client of the fake GitHub API of srv that verifies
+// releases with the key that signed them.
+func fakeClient(t *testing.T, srv *downloadtest.Server) *download.Client {
+	t.Helper()
+	verifier, err := trust.NewReleaseVerifier(srv.PublicKey)
+	if err != nil {
+		t.Fatalf("NewReleaseVerifier: %v", err)
+	}
+	client, err := download.NewClientWithURL(srv.URL, verifier)
 	if err != nil {
 		t.Fatalf("NewClientWithURL: %v", err)
 	}
+	return client
+}
+
+func TestCreateWithDownloadsTheLatestRelease(t *testing.T) {
+	srv := downloadtest.New(t, "v0.9.0", releaseFiles("0.0.0"))
+	client := fakeClient(t, srv)
 	dir := t.TempDir()
-	err = CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
+	err := CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
 	if err != nil {
 		t.Fatalf("CreateWith: %v", err)
 	}
@@ -395,12 +408,9 @@ func TestCreateWithStopsOnAnOldCLI(t *testing.T) {
 	})
 
 	srv := downloadtest.New(t, "v0.9.0", releaseFiles("99.0.0"))
-	client, err := download.NewClientWithURL(srv.URL)
-	if err != nil {
-		t.Fatalf("NewClientWithURL: %v", err)
-	}
+	client := fakeClient(t, srv)
 	dir := t.TempDir()
-	err = CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
+	err := CreateWith(client, Project{Username: "admin", Password: "admin", Path: dir, Port: "8999"})
 	if err == nil {
 		t.Fatalf("CreateWith returned nil, want non-nil")
 	}
@@ -414,10 +424,7 @@ func TestCreateWithStopsOnAnOldCLI(t *testing.T) {
 
 func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 	srv := downloadtest.New(t, "v0.9.0", releaseFiles("0.0.0"))
-	client, err := download.NewClientWithURL(srv.URL)
-	if err != nil {
-		t.Fatalf("NewClientWithURL: %v", err)
-	}
+	client := fakeClient(t, srv)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "umono"), []byte("old binary"), 0o755); err != nil {
 		t.Fatalf("write umono: %v", err)

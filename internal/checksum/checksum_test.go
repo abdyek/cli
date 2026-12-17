@@ -77,6 +77,24 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  file.tar.gz
 	}
 }
 
+func TestVerifier_LoadFromBytes(t *testing.T) {
+	v := NewVerifier()
+
+	data := []byte("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  a.tar.gz\n")
+	if err := v.LoadFromBytes(data); err != nil {
+		t.Fatalf("LoadFromBytes() unexpected error: %v", err)
+	}
+
+	if !v.HasChecksum("a.tar.gz") {
+		t.Error("HasChecksum() returned false for checksum loaded from bytes")
+	}
+
+	empty := NewVerifier()
+	if err := empty.LoadFromBytes([]byte{}); err == nil {
+		t.Error("LoadFromBytes() expected error for empty data")
+	}
+}
+
 func TestVerifier_VerifyFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.txt")
