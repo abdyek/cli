@@ -23,7 +23,8 @@ This command will:
   - Stop if an earlier upgrade waits for the site to restart, or the site is applying an automatic update
   - Download the release for your platform into .cli/update-download in the project
   - Rehearse the upgrade with the new binary (check): a failed migration or a database older than v0.10 stops it and nothing is changed
-  - Replace the existing binary and umono.json while preserving your data
+  - Replace the binary and umono.json, keep the old ones as umono.previous and umono.json.previous, and write .update-pending
+  - Ask you to restart Umono: the new version runs only after a restart, and rolls back to the previous one if it cannot start
 
 Your database (umono.db) and configuration (.env) will be preserved.
 
@@ -48,13 +49,8 @@ func runUpgrade(cmd *cobra.Command, args []string) {
 
 	fmt.Println("🔄 Checking for updates...")
 
-	upgraded, err := project.Upgrade(wd, upgradeAllowThemeBreak)
-	if err != nil {
+	if _, err := project.Upgrade(wd, upgradeAllowThemeBreak); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
-	}
-
-	if upgraded {
-		fmt.Println("✅ Upgrade completed successfully!")
 	}
 }

@@ -1,6 +1,7 @@
 package project
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -65,4 +66,49 @@ func checkPending(projectDir string) error {
 	default:
 		return fmt.Errorf("failed to check %s: %w", pendingName, err)
 	}
+}
+
+// pendingMarker is the JSON of .update-pending that umono upgrade writes.
+// The runtime adds attempted and backup_taken to it.
+type pendingMarker struct {
+	// Version is the version of the new release without a leading "v", as
+	// in umono.json.
+	Version string `json:"version"`
+	// AllowThemeBreak is true when umono upgrade ran with
+	// --allow-theme-break. The field is left out otherwise.
+	AllowThemeBreak bool `json:"allow_theme_break,omitempty"`
+}
+
+// writePending writes marker to .update-pending of projectDir. It is written
+// to a temporary file first and renamed into place, so the marker is never
+// seen half written.
+func writePending(projectDir string, marker pendingMarker) error {
+	data, err := json.Marshal(marker)
+	if err != nil {
+		return fmt.Errorf("failed to write %s: %w", pendingName, err)
+	}
+
+	path := filepath.Join(projectDir, pendingName)
+	tmp := path + ".tmp"
+
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("failed to write %s: %w", pendingName, err)
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = renameFile(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("failed to write %s: %w", pendingName, err)
+	}
+
+	return nil
 }
