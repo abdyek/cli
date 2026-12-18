@@ -218,6 +218,8 @@ func TestCheckThemeAPI(t *testing.T) {
 }
 
 func TestUpdateKeepsTheDatabase(t *testing.T) {
+	newBinary := string(downloadtest.Binary(downloadtest.PassingReport, 0))
+
 	project := t.TempDir()
 	if _, err := Ensure(project, fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
 		t.Fatalf("Ensure: %v", err)
@@ -228,11 +230,11 @@ func TestUpdateKeepsTheDatabase(t *testing.T) {
 		t.Fatalf("write %s: %v", dbPath, err)
 	}
 
-	if err := Update(project, fakeClient(t, releaseFiles("new", "0.0.0"))); err != nil {
+	if err := Update(project, fakeClient(t, releaseFiles(newBinary, "0.0.0"))); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
-	if got, want := readFile(t, filepath.Join(Dir(project), "umono")), "new"; got != want {
+	if got, want := readFile(t, filepath.Join(Dir(project), "umono")), newBinary; got != want {
 		t.Fatalf("umono content = %q, want %q", got, want)
 	}
 	if got, want := readFile(t, dbPath), "data"; got != want {

@@ -472,3 +472,20 @@ func buildReleaseJSON(serverURL, tag, archiveName string, archiveSize int64, wit
 		Assets:  assets,
 	})
 }
+
+// Binary returns a fake Umono binary, a shell script, for the "umono" file
+// of a release. Run with the argument check, it writes report to standard
+// output and exits with exitCode, like the check mode of a real binary. Run
+// with any other argument, it exits with 64.
+func Binary(report string, exitCode int) []byte {
+	return []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = check ] || exit 64
+cat <<'REPORT'
+%s
+REPORT
+exit %d
+`, report, exitCode))
+}
+
+// PassingReport is the report of a check that passed.
+const PassingReport = `{"version": "0.9.0", "passed": true, "failures": []}`
