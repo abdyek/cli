@@ -18,8 +18,8 @@ var upgradeCmd = &cobra.Command{
 This command will:
   - Check for the latest Umono release
   - Verify the release's signature and checksums; an unverified release is not installed
-  - Download the new binary for your platform
   - Stop if an installed theme is outside the new Theme API range (--allow-theme-break to go on)
+  - Download the new binary for your platform
   - Replace the existing binary and umono.json while preserving your data
 
 Your database (umono.db) and configuration (.env) will be preserved.

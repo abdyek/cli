@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/umono-cms/cli/internal/compatibility"
@@ -103,6 +102,11 @@ func Upgrade(projectPath string, allowThemeBreak bool) error {
 // The release is installed only when its checksums.txt verifies with its
 // signature for its tag and its umono.json and its archive verify with
 // checksums.txt. Otherwise nothing is installed or changed.
+//
+// Before the archive is downloaded, the installed themes are checked against
+// the Theme API range of the verified umono.json: a theme that the release
+// would not activate stops the upgrade, unless allowThemeBreak is set. The
+// umono.json of the archive is not checked again.
 func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bool) error {
 	if _, err := umonoproject.Detect(projectPath); err != nil {
 		return err
@@ -129,6 +133,10 @@ func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bo
 		return fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
 	}
 
+	if err := checkInstalledThemes(projectPath, verified.Manifest, allowThemeBreak, os.Stdout); err != nil {
+		return err
+	}
+
 	tmpDir, err := os.MkdirTemp("", "umono-upgrade-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
@@ -139,17 +147,14 @@ func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bo
 		return err
 	}
 
-	return applyRelease(projectPath, tmpDir, allowThemeBreak, os.Stdout)
+	return applyRelease(projectPath, tmpDir)
 }
 
 // applyRelease installs the release extracted to releaseDir into projectDir:
 // the binary and umono.json, which carries the release's min_cli_version and
 // Theme API range. Nothing changes when the release lacks either. If
-// umono.json cannot be replaced, the old binary is put back. The installed
-// themes are checked against the release's Theme API range first: a theme
-// that the release would not activate stops it, unless allowThemeBreak is
-// set, which only reports it to out.
-func applyRelease(projectDir, releaseDir string, allowThemeBreak bool, out io.Writer) error {
+// umono.json cannot be replaced, the old binary is put back.
+func applyRelease(projectDir, releaseDir string) error {
 	binaryPath := findBinaryPath(projectDir)
 	if binaryPath == "" {
 		return fmt.Errorf("no Umono binary found in %s", projectDir)
@@ -160,21 +165,6 @@ func applyRelease(projectDir, releaseDir string, allowThemeBreak bool, out io.Wr
 	}
 	if _, err := umonoproject.Detect(releaseDir); err != nil {
 		return fmt.Errorf("downloaded release has no valid umono.json: %w", err)
-	}
-
-	breaks, err := checkThemes(projectDir, releaseDir)
-	if err != nil {
-		return fmt.Errorf("failed to check the installed themes: %w", err)
-	}
-	if len(breaks) > 0 {
-		var list strings.Builder
-		for _, b := range breaks {
-			fmt.Fprintf(&list, "  - %s: %s\n", b.Theme, b.Reason)
-		}
-		if !allowThemeBreak {
-			return fmt.Errorf("these installed themes would not work with the new Umono:\n%sUpgrade anyway with --allow-theme-break.", list.String())
-		}
-		fmt.Fprintf(out, "⚠️  These installed themes will not work with the new Umono:\n%s", list.String())
 	}
 
 	manifestPath := filepath.Join(projectDir, "umono.json")
