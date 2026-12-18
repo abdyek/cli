@@ -89,7 +89,9 @@ func CheckThemeAPI(projectDir string) (string, error) {
 // Update runs the flow of umono upgrade on .dev/server: its binary and
 // umono.json are replaced with those of the latest release of client, and
 // umono.db is kept. Installed themes do not stop it: the only theme of
-// .dev/server is dev/dev, which upgrade skips.
+// .dev/server is dev/dev, which upgrade skips. An up-to-date .dev/server is
+// not downloaded again.
 func Update(projectDir string, client *download.Client) error {
-	return project.UpgradeWith(client, Dir(projectDir), false)
+	_, err := project.UpgradeWith(client, Dir(projectDir), false)
+	return err
 }

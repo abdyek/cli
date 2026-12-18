@@ -43,7 +43,7 @@ func TestUpgradeRequiresAUmonoProject(t *testing.T) {
 		t.Fatalf("write binary: %v", err)
 	}
 
-	err := Upgrade(dir, false)
+	_, err := Upgrade(dir, false)
 	if !errors.Is(err, umonoproject.ErrNotUmonoProject) {
 		t.Fatalf("err = %v, want ErrNotUmonoProject", err)
 	}
@@ -57,7 +57,7 @@ func TestUpgradeLooksForTheBinaryAfterDetection(t *testing.T) {
 		t.Fatalf("write umono.json: %v", err)
 	}
 
-	err := Upgrade(dir, false)
+	_, err := Upgrade(dir, false)
 	if err == nil {
 		t.Fatalf("Upgrade returned nil error, want non-nil")
 	}
@@ -478,7 +478,7 @@ func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "umono.json"), []byte(`{"min_cli_version": "0.0.0", "theme_api_current": 1, "theme_api_min": 1}`), 0o644); err != nil {
 		t.Fatalf("write umono.json: %v", err)
 	}
-	if err := UpgradeWith(client, dir, false); err != nil {
+	if _, err := UpgradeWith(client, dir, false); err != nil {
 		t.Fatalf("UpgradeWith: %v", err)
 	}
 	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
@@ -516,7 +516,7 @@ func TestUpgradeWithStopsOnAThemeOutsideTheRangeBeforeTheDownload(t *testing.T) 
 	dir := t.TempDir()
 	writeThemeProject(t, dir)
 
-	err := UpgradeWith(client, dir, false)
+	_, err := UpgradeWith(client, dir, false)
 	if err == nil {
 		t.Fatalf("UpgradeWith returned nil, want non-nil")
 	}
@@ -558,7 +558,7 @@ func TestUpgradeWithAllowsAThemeBreak(t *testing.T) {
 	dir := t.TempDir()
 	writeThemeProject(t, dir)
 
-	if err := UpgradeWith(client, dir, true); err != nil {
+	if _, err := UpgradeWith(client, dir, true); err != nil {
 		t.Fatalf("UpgradeWith: %v", err)
 	}
 	if !srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
@@ -579,7 +579,7 @@ func TestUpgradeWithKeepsAThemeInTheRange(t *testing.T) {
 	dir := t.TempDir()
 	writeThemeProject(t, dir)
 
-	if err := UpgradeWith(client, dir, false); err != nil {
+	if _, err := UpgradeWith(client, dir, false); err != nil {
 		t.Fatalf("UpgradeWith: %v", err)
 	}
 	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
@@ -640,7 +640,7 @@ func TestUpgradeWithRefusesAnUnverifiedRelease(t *testing.T) {
 				t.Fatalf("write umono.json: %v", err)
 			}
 
-			err := UpgradeWith(client, dir, false)
+			_, err := UpgradeWith(client, dir, false)
 			if err == nil {
 				t.Fatalf("UpgradeWith returned nil, want non-nil")
 			}
