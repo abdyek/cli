@@ -80,6 +80,14 @@ Create a new website:
 umono create my-website
 ```
 
+`umono create` installs the latest release, and only when its signature verifies. `--version` installs another release instead:
+
+```bash
+umono create --version v0.10.3 my-old-website
+```
+
+Releases older than v0.11.0 have no signature. `umono create` installs one only when `--version` names it, says that it is installed without a signature, and still verifies its archive with the release's `checksums.txt`. Without `--version` the signature is always required.
+
 ## Upgrade
 
 Run in the project root to move the site to the latest Umono release:

@@ -15,25 +15,32 @@ import (
 var createCmd = &cobra.Command{
 	Use:   "create <project-name>",
 	Short: "Create a new project",
-	Long: `Create a new Umono CMS project with the latest release.
+	Long: `Create a new Umono CMS project with the latest release, or with the release that --version names.
 
 This command will:
-  - Download the latest Umono release for your platform
+  - Download the latest Umono release for your platform, or the release --version names
   - Verify the release's signature and checksums; an unverified release is not installed
+  - Install a release older than v0.11.0 only when --version names it: it has no signature, so only its archive is verified with checksums.txt
   - Extract it to a new directory
   - Set up initial configuration with your credentials
 
 Example:
   umono create my-project
   cd my-project
-  umono up`,
+  umono up
+
+  umono create --version v0.10.3 my-old-project`,
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: cobra.NoFileCompletions,
 	Run:               runCreate,
 }
 
+var createVersion string
+
 func init() {
 	rootCmd.AddCommand(createCmd)
+	createCmd.Flags().StringVar(&createVersion, "version", "", "Install this Umono release, like v0.10.3, instead of the latest; a release older than v0.11.0 is installed without a signature")
+	cobra.CheckErr(createCmd.RegisterFlagCompletionFunc("version", cobra.NoFileCompletions))
 }
 
 // promptRequiredLine prints prompt, reads a line via readLine, and retries
@@ -54,6 +61,13 @@ func promptRequiredLine(prompt, warnMsg string, readLine func() string) string {
 
 func runCreate(cmd *cobra.Command, args []string) {
 	projectName := args[0]
+
+	if createVersion != "" {
+		if _, err := project.ReleaseTag(createVersion); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+	}
 
 	wd, err := os.Getwd()
 	if err != nil {
@@ -125,6 +139,7 @@ func runCreate(cmd *cobra.Command, args []string) {
 		Password: password,
 		Path:     projectPath,
 		Port:     port,
+		Version:  createVersion,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

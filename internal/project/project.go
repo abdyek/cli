@@ -22,24 +22,35 @@ type Project struct {
 	Password string
 	Path     string
 	Port     string
+
+	// Version names the release to install, like "v0.10.3"; the latest
+	// release when it is empty.
+	Version string
 }
 
 func Create(cmd *cobra.Command, project Project) error {
-	return CreateWith(download.NewClient(), project)
+	return createWith(download.NewClient(), project, cmd.OutOrStdout())
 }
 
-// CreateWith creates project with the latest release of client.
+// CreateWith creates project with the release of client that
+// project.Version names, or with the latest release when it is empty.
 //
 // The release is installed only when its checksums.txt verifies with its
 // signature for its tag and its umono.json and its archive verify with
-// checksums.txt. Otherwise nothing is installed or changed.
+// checksums.txt. Otherwise nothing is installed or changed. The one
+// exception is a release older than v0.11.0 that project.Version names: it
+// has no signature, so its signature and the line of its umono.json in
+// checksums.txt are not looked for, and only its archive is verified with
+// checksums.txt. Without project.Version the signature is looked for even
+// when the latest release is older than v0.11.0.
 func CreateWith(client *download.Client, project Project) error {
-	release, err := client.LatestRelease()
-	if err != nil {
-		return fmt.Errorf("failed to fetch release: %w", err)
-	}
+	return createWith(client, project, os.Stdout)
+}
 
-	verified, err := client.Verify(release)
+// createWith runs CreateWith and tells w when the release is installed
+// without a signature.
+func createWith(client *download.Client, project Project, w io.Writer) error {
+	verified, err := createRelease(client, project.Version, w)
 	if err != nil {
 		return err
 	}
@@ -91,6 +102,41 @@ func CreateWith(client *download.Client, project Project) error {
 	}
 
 	return nil
+}
+
+// createRelease returns the release that umono create installs, verified:
+// the latest release when version is "", otherwise the release that version
+// names. A release older than firstSignedRelease that version names is
+// verified without a signature (download.Client.VerifyUnsigned), and w is
+// told so. Every other release is verified with its signature.
+func createRelease(client *download.Client, version string, w io.Writer) (*download.VerifiedRelease, error) {
+	if version == "" {
+		release, err := client.LatestRelease()
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch release: %w", err)
+		}
+		return client.Verify(release)
+	}
+
+	tag, err := ReleaseTag(version)
+	if err != nil {
+		return nil, err
+	}
+
+	release, err := client.ReleaseByTag(tag)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch release: %w", err)
+	}
+	if release.Tag != tag {
+		return nil, fmt.Errorf("GitHub returned the release %s for %s", release.Tag, tag)
+	}
+
+	if !unsignedRelease(tag) {
+		return client.Verify(release)
+	}
+
+	fmt.Fprintf(w, "⚠️  %s is older than %s, the first signed release: it is installed without a signature. Its archive is still verified with checksums.txt.\n", tag, firstSignedRelease)
+	return client.VerifyUnsigned(release)
 }
 
 // Upgrade upgrades the project at projectPath to the latest Umono release

@@ -244,3 +244,49 @@ func (c *Client) DownloadAndExtract(vr *VerifiedRelease, destDir string) error {
 
 	return nil
 }
+
+// VerifyUnsigned downloads checksums.txt and umono.json of rel without
+// looking for a signature. It is only for a release older than v0.11.0, the
+// first signed release, that umono create --version names explicitly: those
+// releases have no signature, and their checksums.txt has no line for
+// umono.json, so umono.json is not verified either. The archive is still
+// verified with checksums.txt by DownloadAndExtract, and a release without
+// checksums.txt is ErrNoChecksums.
+func (c *Client) VerifyUnsigned(rel *Release) (*VerifiedRelease, error) {
+	sumsURL, ok := rel.assets["checksums.txt"]
+	if !ok {
+		return nil, fmt.Errorf("release %s: %w", rel.Tag, ErrNoChecksums)
+	}
+
+	sums, err := c.fetch(sumsURL, "checksums.txt", MaxChecksumsSize)
+	if err != nil {
+		return nil, err
+	}
+
+	checksums := checksum.NewVerifier()
+	if err := checksums.LoadFromBytes(sums); err != nil {
+		return nil, fmt.Errorf("release %s: checksums.txt: %w", rel.Tag, err)
+	}
+
+	manifestURL, ok := rel.assets["umono.json"]
+	if !ok {
+		return nil, fmt.Errorf("release %s: %w", rel.Tag, ErrNoManifest)
+	}
+
+	data, err := c.fetch(manifestURL, "umono.json", MaxManifestSize)
+	if err != nil {
+		return nil, err
+	}
+
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("release %s: failed to parse umono.json: %w", rel.Tag, err)
+	}
+
+	return &VerifiedRelease{
+		Tag:       rel.Tag,
+		Manifest:  manifest,
+		release:   rel,
+		checksums: checksums,
+	}, nil
+}
