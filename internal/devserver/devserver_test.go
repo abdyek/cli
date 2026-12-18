@@ -11,6 +11,7 @@ import (
 
 	"github.com/umono-cms/cli/internal/download"
 	"github.com/umono-cms/cli/internal/download/downloadtest"
+	projectpkg "github.com/umono-cms/cli/internal/project"
 	"github.com/umono-cms/cli/internal/umonoproject"
 	"github.com/umono-cms/cli/internal/version"
 	"github.com/umono-cms/themecore"
@@ -218,6 +219,8 @@ func TestCheckThemeAPI(t *testing.T) {
 }
 
 func TestUpdateKeepsTheDatabase(t *testing.T) {
+	newBinary := string(downloadtest.Binary(downloadtest.PassingReport, 0))
+
 	project := t.TempDir()
 	if _, err := Ensure(project, fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
 		t.Fatalf("Ensure: %v", err)
@@ -228,11 +231,11 @@ func TestUpdateKeepsTheDatabase(t *testing.T) {
 		t.Fatalf("write %s: %v", dbPath, err)
 	}
 
-	if err := Update(project, fakeClient(t, releaseFiles("new", "0.0.0"))); err != nil {
+	if err := Update(project, fakeClient(t, releaseFiles(newBinary, "0.0.0"))); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
-	if got, want := readFile(t, filepath.Join(Dir(project), "umono")), "new"; got != want {
+	if got, want := readFile(t, filepath.Join(Dir(project), "umono")), newBinary; got != want {
 		t.Fatalf("umono content = %q, want %q", got, want)
 	}
 	if got, want := readFile(t, dbPath), "data"; got != want {
@@ -261,6 +264,53 @@ func TestUpdateRefusesAnUnsignedRelease(t *testing.T) {
 	}
 	if got := readFile(t, manifestPath); got != manifestBefore {
 		t.Fatalf("umono.json content = %q, want %q", got, manifestBefore)
+	}
+}
+
+func TestUpdateStopsOnAFailedRehearsal(t *testing.T) {
+	project := t.TempDir()
+	if _, err := Ensure(project, fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+
+	binaryPath := filepath.Join(Dir(project), "umono")
+	manifestPath := filepath.Join(Dir(project), "umono.json")
+	binaryBefore := readFile(t, binaryPath)
+	manifestBefore := readFile(t, manifestPath)
+
+	report := `{"version": "0.9.0", "passed": false, "failures": [{"kind": "migration", "migration": "v0.9.0/0-media-alt", "error": "no such column: alt"}]}`
+	err := Update(project, fakeClient(t, releaseFiles(string(downloadtest.Binary(report, 1)), "0.0.0")))
+	if !errors.Is(err, projectpkg.ErrRehearsal) {
+		t.Fatalf("err = %v, want errors.Is project.ErrRehearsal", err)
+	}
+
+	if got := readFile(t, binaryPath); got != binaryBefore {
+		t.Fatalf("umono content = %q, want %q", got, binaryBefore)
+	}
+	if got := readFile(t, manifestPath); got != manifestBefore {
+		t.Fatalf("umono.json content = %q, want %q", got, manifestBefore)
+	}
+	if _, err := os.Stat(filepath.Join(Dir(project), ".cli")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("os.Stat .cli: err = %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestUpdateWithARelativeProjectDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := Ensure(".", fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+
+	newBinary := string(downloadtest.Binary(downloadtest.PassingReport, 0))
+	if err := Update(".", fakeClient(t, releaseFiles(newBinary, "0.0.0"))); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	if got, want := readFile(t, filepath.Join(Dir("."), "umono")), newBinary; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(Dir("."), ".cli")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("os.Stat .cli: err = %v, want fs.ErrNotExist", err)
 	}
 }
 

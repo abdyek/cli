@@ -180,8 +180,9 @@ func mismatch(tag, name string, err error) error {
 	return fmt.Errorf("release %s: %s: %w", tag, name, err)
 }
 
-// DownloadAndExtract downloads the archive of vr for this platform, verifies
-// it with checksums.txt and extracts it to destDir.
+// DownloadAndExtract downloads the archive of vr for this platform into
+// destDir, verifies it with checksums.txt, extracts it to destDir and
+// removes the archive. It creates destDir when it does not exist.
 func (c *Client) DownloadAndExtract(vr *VerifiedRelease, destDir string) error {
 	name, err := vr.release.archiveName()
 	if err != nil {
@@ -194,7 +195,11 @@ func (c *Client) DownloadAndExtract(vr *VerifiedRelease, destDir string) error {
 		return fmt.Errorf("release %s: %s: %w", vr.Tag, name, ErrNotInChecksums)
 	}
 
-	tmpFile, err := os.CreateTemp("", "umono-*.tar.gz")
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return err
+	}
+
+	tmpFile, err := os.CreateTemp(destDir, ".umono-*.tar.gz")
 	if err != nil {
 		return err
 	}

@@ -67,6 +67,10 @@ type Options struct {
 	// in package download: ReleaseJSON, checksums.txt,
 	// checksums.txt.minisig, umono.json or the archive.
 	Oversized string
+	// OnRequest, when not nil, is called with the name of each file of the
+	// release that the client requests, before the file is served. A test
+	// changes the project with it while the release is downloaded.
+	OnRequest func(name string)
 }
 
 // ReleaseJSON names GitHub's JSON of the release in Options.Oversized.
@@ -239,6 +243,9 @@ func NewWith(t testing.TB, tag string, files map[string][]byte, opts Options) *S
 
 		name := strings.TrimPrefix(r.URL.Path, "/download/")
 		srv.recordRequested(name)
+		if opts.OnRequest != nil {
+			opts.OnRequest(name)
+		}
 
 		switch name {
 		case archiveName:
@@ -472,3 +479,20 @@ func buildReleaseJSON(serverURL, tag, archiveName string, archiveSize int64, wit
 		Assets:  assets,
 	})
 }
+
+// Binary returns a fake Umono binary, a shell script, for the "umono" file
+// of a release. Run with the argument check, it writes report to standard
+// output and exits with exitCode, like the check mode of a real binary. Run
+// with any other argument, it exits with 64.
+func Binary(report string, exitCode int) []byte {
+	return []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = check ] || exit 64
+cat <<'REPORT'
+%s
+REPORT
+exit %d
+`, report, exitCode))
+}
+
+// PassingReport is the report of a check that passed.
+const PassingReport = `{"version": "0.9.0", "passed": true, "failures": []}`

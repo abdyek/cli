@@ -301,11 +301,14 @@ func TestCheckInstalledThemesStopsWhenTheReleaseHasNoThemes(t *testing.T) {
 	}
 }
 
+// newBinary is the binary of the fake releases. Its check mode passes.
+var newBinary = string(downloadtest.Binary(downloadtest.PassingReport, 0))
+
 // releaseFiles are the files of a fake Umono release with min_cli_version
 // min.
 func releaseFiles(min string) map[string][]byte {
 	return map[string][]byte{
-		"umono":        []byte("new binary"),
+		"umono":        []byte(newBinary),
 		"umono.json":   []byte(`{"min_cli_version": "` + min + `", "theme_api_current": 1, "theme_api_min": 1}`),
 		".env.example": []byte("APP_ENV=\n"),
 	}
@@ -431,7 +434,7 @@ func TestCreateWithDownloadsTheLatestRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWith: %v", err)
 	}
-	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+	if got, want := readFile(t, filepath.Join(dir, "umono")), newBinary; got != want {
 		t.Fatalf("umono content = %q, want %q", got, want)
 	}
 	env := readFile(t, filepath.Join(dir, ".env"))
@@ -481,7 +484,7 @@ func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 	if _, err := UpgradeWith(client, dir, false); err != nil {
 		t.Fatalf("UpgradeWith: %v", err)
 	}
-	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+	if got, want := readFile(t, filepath.Join(dir, "umono")), newBinary; got != want {
 		t.Fatalf("umono content = %q, want %q", got, want)
 	}
 	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(releaseFiles("0.0.0")["umono.json"]); got != want {
@@ -493,7 +496,7 @@ func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 // has the Theme API range apiMin to apiCurrent.
 func themeReleaseFiles(apiMin, apiCurrent int) map[string][]byte {
 	return map[string][]byte{
-		"umono":        []byte("new binary"),
+		"umono":        []byte(newBinary),
 		"umono.json":   []byte(fmt.Sprintf(`{"min_cli_version": "0.0.0", "theme_api_current": %d, "theme_api_min": %d}`, apiCurrent, apiMin)),
 		".env.example": []byte("APP_ENV=\n"),
 	}
@@ -564,7 +567,7 @@ func TestUpgradeWithAllowsAThemeBreak(t *testing.T) {
 	if !srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
 		t.Fatalf("the archive was not requested, want it requested")
 	}
-	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+	if got, want := readFile(t, filepath.Join(dir, "umono")), newBinary; got != want {
 		t.Fatalf("umono content = %q, want %q", got, want)
 	}
 	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(release["umono.json"]); got != want {
@@ -582,7 +585,7 @@ func TestUpgradeWithKeepsAThemeInTheRange(t *testing.T) {
 	if _, err := UpgradeWith(client, dir, false); err != nil {
 		t.Fatalf("UpgradeWith: %v", err)
 	}
-	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+	if got, want := readFile(t, filepath.Join(dir, "umono")), newBinary; got != want {
 		t.Fatalf("umono content = %q, want %q", got, want)
 	}
 	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(release["umono.json"]); got != want {
@@ -650,7 +653,7 @@ func TestUpgradeWithComparesTheInstalledVersion(t *testing.T) {
 				if !srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
 					t.Fatalf("the archive was not requested, want it requested")
 				}
-				if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+				if got, want := readFile(t, filepath.Join(dir, "umono")), newBinary; got != want {
 					t.Fatalf("umono content = %q, want %q", got, want)
 				}
 			default:

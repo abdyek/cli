@@ -20,7 +20,9 @@ This command will:
   - Stop if the project is already on the latest release; nothing is downloaded
   - Verify the release's signature and checksums; an unverified release is not installed
   - Stop if an installed theme is outside the new Theme API range (--allow-theme-break to go on)
-  - Download the new binary for your platform
+  - Stop if an earlier upgrade waits for the site to restart, or the site is applying an automatic update
+  - Download the release for your platform into .cli/update-download in the project
+  - Rehearse the upgrade with the new binary (check): a failed migration or a database older than v0.10 stops it and nothing is changed
   - Replace the existing binary and umono.json while preserving your data
 
 Your database (umono.db) and configuration (.env) will be preserved.

@@ -115,8 +115,29 @@ func Upgrade(projectPath string, allowThemeBreak bool) (bool, error) {
 // field is older than v0.11.0 and is upgraded. A field that is not a version
 // is an error.
 //
+// projectPath is made absolute first, so the download directory, the lock,
+// .update-pending and the rehearsal use the same path whatever the working
+// directory: the new binary runs with the project as its working directory,
+// and a relative path to it would be resolved from there.
+//
+// A project with an .update-pending, an upgrade that waits for the site to
+// restart, is ErrRestartPending before anything is downloaded.
+//
+// The archive is downloaded and extracted into .cli/update-download of the
+// project, which is removed before the download and when UpgradeWith
+// returns. Then UpgradeWith takes the update lock (ErrUpdateLocked when
+// another process holds it), looks for .update-pending again and rehearses
+// the upgrade: the new binary runs in check mode in the project (rehearse).
+// Only a passed rehearsal replaces the binary and umono.json, and the lock is
+// held until they are replaced.
+//
 // It returns whether the release was installed.
 func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bool) (bool, error) {
+	projectPath, err := filepath.Abs(projectPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve the project directory: %w", err)
+	}
+
 	installed, err := umonoproject.Detect(projectPath)
 	if err != nil {
 		return false, err
@@ -124,6 +145,9 @@ func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bo
 	binaryPath := findBinaryPath(projectPath)
 	if binaryPath == "" {
 		return false, fmt.Errorf("no Umono binary found in %s", projectPath)
+	}
+	if err := checkPending(projectPath); err != nil {
+		return false, err
 	}
 
 	release, err := client.LatestRelease()
@@ -158,20 +182,55 @@ func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bo
 		return false, err
 	}
 
-	tmpDir, err := os.MkdirTemp("", "umono-upgrade-*")
-	if err != nil {
-		return false, fmt.Errorf("failed to create temp directory: %w", err)
+	downloadDir := filepath.Join(projectPath, cliDir, updateDownloadName)
+	if err := os.RemoveAll(downloadDir); err != nil {
+		return false, fmt.Errorf("failed to remove %s: %w", downloadDir, err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer removeDownloadDir(projectPath)
 
-	if err := client.DownloadAndExtract(verified, tmpDir); err != nil {
+	if err := client.DownloadAndExtract(verified, downloadDir); err != nil {
 		return false, err
 	}
 
-	if err := applyRelease(projectPath, tmpDir); err != nil {
+	newBinaryPath := findBinaryPath(downloadDir)
+	if newBinaryPath == "" {
+		return false, fmt.Errorf("no binary found in downloaded release")
+	}
+
+	unlock, err := lockUpdate(projectPath)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
+	if err := checkPending(projectPath); err != nil {
+		return false, err
+	}
+
+	if err := rehearse(projectPath, newBinaryPath); err != nil {
+		return false, err
+	}
+
+	if err := applyRelease(projectPath, downloadDir); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+const (
+	// cliDir is the directory of a project that holds the files of the CLI.
+	cliDir = ".cli"
+	// updateDownloadName is the directory under cliDir that umono upgrade
+	// downloads and extracts the release into and runs its rehearsal from.
+	// Its name is fixed, so an interrupted upgrade leaves at most one.
+	updateDownloadName = "update-download"
+)
+
+// removeDownloadDir removes .cli/update-download of projectDir, and .cli
+// when nothing else is left in it.
+func removeDownloadDir(projectDir string) {
+	os.RemoveAll(filepath.Join(projectDir, cliDir, updateDownloadName))
+	os.Remove(filepath.Join(projectDir, cliDir))
 }
 
 // applyRelease installs the release extracted to releaseDir into projectDir:

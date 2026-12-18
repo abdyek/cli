@@ -92,6 +92,10 @@ It replaces the Umono binary and `umono.json`, which tells the CLI the release's
 
 The CLI does not know which installed theme is active, so before replacing anything it checks every theme under `themes/` against the new release's Theme API range. If a theme is outside the range, or its `built.toml` cannot be read, the upgrade stops and lists them. `--allow-theme-break` upgrades anyway and only lists them; an active theme among them stops working and its pages render with the fallback.
 
+Before anything is replaced, the new binary rehearses the upgrade. The CLI downloads the release into `.cli/update-download/` in the project and runs the new binary there with `check`: it tries the pending migrations on a copy of the database. If a migration fails, the upgrade stops, names the migration and its error, and changes nothing. A database older than v0.10 also stops it: move the site to the latest v0.10 patch first, as [Upgrading from before v0.10](https://docs.umono.dev/upgrading/before-v0-10/) tells. No flag skips the rehearsal, and `--allow-theme-break` does not affect it. `.cli/update-download/` is removed when the command ends.
+
+`umono upgrade` does not run while the site is applying an automatic update, and asks you to run it again later. It also does not run while an earlier upgrade waits for the site to restart (`.update-pending`): restart Umono first.
+
 ## Themes
 
 `umono theme` holds the commands of theme development.
