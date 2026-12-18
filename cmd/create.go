@@ -23,6 +23,7 @@ This command will:
   - Install a release older than v0.11.0 only when --version names it: it has no signature, so only its archive is verified with checksums.txt
   - Extract it to a new directory
   - Set up initial configuration with your credentials
+  - Tell you that a site of v0.11.0 or later sends regular requests to GitHub to check for updates, and where to turn that off
 
 Example:
   umono create my-project
@@ -134,7 +135,7 @@ func runCreate(cmd *cobra.Command, args []string) {
 	}
 	fmt.Println()
 
-	err = project.Create(cmd, project.Project{
+	tag, err := project.Create(cmd, project.Project{
 		Username: username,
 		Password: password,
 		Path:     projectPath,
@@ -151,4 +152,9 @@ func runCreate(cmd *cobra.Command, args []string) {
 	fmt.Printf("  cd %s\n", projectName)
 	fmt.Println("  umono up")
 	fmt.Println()
+
+	if notice := project.UpdateCheckNotice(tag); notice != "" {
+		fmt.Println(notice)
+		fmt.Println()
+	}
 }
