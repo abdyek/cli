@@ -489,6 +489,107 @@ func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 	}
 }
 
+// themeReleaseFiles are the files of a fake Umono release whose umono.json
+// has the Theme API range apiMin to apiCurrent.
+func themeReleaseFiles(apiMin, apiCurrent int) map[string][]byte {
+	return map[string][]byte{
+		"umono":        []byte("new binary"),
+		"umono.json":   []byte(fmt.Sprintf(`{"min_cli_version": "0.0.0", "theme_api_current": %d, "theme_api_min": %d}`, apiCurrent, apiMin)),
+		".env.example": []byte("APP_ENV=\n"),
+	}
+}
+
+// writeThemeProject writes a project with an old binary, an umono.json whose
+// Theme API range is 1 to 1, and the theme acme/minimal 0.1.0 of Theme API 1.
+func writeThemeProject(t *testing.T, dir string) {
+	t.Helper()
+	writeFiles(t, dir, map[string]string{
+		"umono":                                "old binary",
+		"umono.json":                           `{"min_cli_version": "0.0.0", "theme_api_current": 1, "theme_api_min": 1}`,
+		"themes/acme/minimal/0.1.0/built.toml": builtTOML("acme/minimal", "0.1.0", 1),
+	})
+}
+
+func TestUpgradeWithStopsOnAThemeOutsideTheRangeBeforeTheDownload(t *testing.T) {
+	srv := downloadtest.New(t, "v0.9.0", themeReleaseFiles(2, 2))
+	client := fakeClient(t, srv)
+	dir := t.TempDir()
+	writeThemeProject(t, dir)
+
+	err := UpgradeWith(client, dir, false)
+	if err == nil {
+		t.Fatalf("UpgradeWith returned nil, want non-nil")
+	}
+	if !strings.Contains(err.Error(), "acme/minimal 0.1.0") {
+		t.Fatalf("err = %v, want it to contain %q", err, "acme/minimal 0.1.0")
+	}
+	if !strings.Contains(err.Error(), "--allow-theme-break") {
+		t.Fatalf("err = %v, want it to contain %q", err, "--allow-theme-break")
+	}
+	if srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
+		t.Fatalf("the archive was requested, want it not requested")
+	}
+
+	if got, want := readFile(t, filepath.Join(dir, "umono")), "old binary"; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono.json")), `{"min_cli_version": "0.0.0", "theme_api_current": 1, "theme_api_min": 1}`; got != want {
+		t.Fatalf("umono.json content = %q, want %q", got, want)
+	}
+
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatalf("ReadDir: %v", readErr)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	if want := []string{"themes", "umono", "umono.json"}; !slices.Equal(names, want) {
+		t.Fatalf("the project directory holds %v, want %v", names, want)
+	}
+}
+
+func TestUpgradeWithAllowsAThemeBreak(t *testing.T) {
+	release := themeReleaseFiles(2, 2)
+	srv := downloadtest.New(t, "v0.9.0", release)
+	client := fakeClient(t, srv)
+	dir := t.TempDir()
+	writeThemeProject(t, dir)
+
+	if err := UpgradeWith(client, dir, true); err != nil {
+		t.Fatalf("UpgradeWith: %v", err)
+	}
+	if !srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
+		t.Fatalf("the archive was not requested, want it requested")
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(release["umono.json"]); got != want {
+		t.Fatalf("umono.json content = %q, want %q", got, want)
+	}
+}
+
+func TestUpgradeWithKeepsAThemeInTheRange(t *testing.T) {
+	release := themeReleaseFiles(1, 2)
+	srv := downloadtest.New(t, "v0.9.0", release)
+	client := fakeClient(t, srv)
+	dir := t.TempDir()
+	writeThemeProject(t, dir)
+
+	if err := UpgradeWith(client, dir, false); err != nil {
+		t.Fatalf("UpgradeWith: %v", err)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(release["umono.json"]); got != want {
+		t.Fatalf("umono.json content = %q, want %q", got, want)
+	}
+}
+
 func TestCreateWithRefusesAnUnverifiedRelease(t *testing.T) {
 	for _, tc := range unverifiedReleases {
 		t.Run(tc.name, func(t *testing.T) {
