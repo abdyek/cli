@@ -67,6 +67,10 @@ type Options struct {
 	// in package download: ReleaseJSON, checksums.txt,
 	// checksums.txt.minisig, umono.json or the archive.
 	Oversized string
+	// OnRequest, when not nil, is called with the name of each file of the
+	// release that the client requests, before the file is served. A test
+	// changes the project with it while the release is downloaded.
+	OnRequest func(name string)
 }
 
 // ReleaseJSON names GitHub's JSON of the release in Options.Oversized.
@@ -239,6 +243,9 @@ func NewWith(t testing.TB, tag string, files map[string][]byte, opts Options) *S
 
 		name := strings.TrimPrefix(r.URL.Path, "/download/")
 		srv.recordRequested(name)
+		if opts.OnRequest != nil {
+			opts.OnRequest(name)
+		}
 
 		switch name {
 		case archiveName:

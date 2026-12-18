@@ -272,3 +272,41 @@ func TestUpgradeWithStopsOnAPendingRestart(t *testing.T) {
 	}
 	assertSnapshot(t, dir, before)
 }
+
+func TestUpgradeWithLooksForAPendingRestartAfterTheLock(t *testing.T) {
+	dir := rehearsalProject(t)
+	before := snapshot(t, dir)
+
+	// The marker appears after the first look, while the archive is
+	// downloaded, as an upgrade that another umono upgrade has just
+	// applied would leave it.
+	pending := `{"version": "0.9.0"}`
+	archive := downloadtest.ArchiveName("v0.9.0")
+	srv := downloadtest.NewWith(t, "v0.9.0", releaseWithBinary(recordingBinary(downloadtest.PassingReport, 0)), downloadtest.Options{
+		OnRequest: func(name string) {
+			if name != archive {
+				return
+			}
+			if err := os.WriteFile(filepath.Join(dir, pendingName), []byte(pending), 0o644); err != nil {
+				t.Errorf("write %s: %v", pendingName, err)
+			}
+		},
+	})
+
+	upgraded, err := UpgradeWith(fakeClient(t, srv), dir, false)
+	if !errors.Is(err, ErrRestartPending) {
+		t.Fatalf("err = %v, want it to wrap ErrRestartPending", err)
+	}
+	if upgraded {
+		t.Fatalf("upgraded = true, want false")
+	}
+	if !srv.Requested(archive) {
+		t.Fatalf("the archive was not requested, want the marker to appear after the first look")
+	}
+
+	want := map[string]string{pendingName: pending}
+	for name, content := range before {
+		want[name] = content
+	}
+	assertSnapshot(t, dir, want)
+}
