@@ -234,3 +234,76 @@ func TestUnsignedRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateTellsAboutTheUpdateCheck(t *testing.T) {
+	tests := []struct {
+		name       string
+		tag        string
+		opts       downloadtest.Options
+		version    string
+		wantNotice bool
+	}{
+		{
+			name:       "latest v0.11.0",
+			tag:        "v0.11.0",
+			wantNotice: true,
+		},
+		{
+			name:       "--version v0.11.0",
+			tag:        "v0.11.0",
+			version:    "v0.11.0",
+			wantNotice: true,
+		},
+		{
+			name:       "--version v0.10.3",
+			tag:        "v0.10.3",
+			opts:       oldRelease,
+			version:    "v0.10.3",
+			wantNotice: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := downloadtest.NewWith(t, tc.tag, releaseFiles("0.0.0"), tc.opts)
+			project := newProject(t, tc.version)
+
+			var out bytes.Buffer
+			tag, err := install(fakeClient(t, srv), project, &out)
+			if err != nil {
+				t.Fatalf("install: %v", err)
+			}
+			if tag != tc.tag {
+				t.Fatalf("tag = %q, want %q", tag, tc.tag)
+			}
+
+			notice := UpdateCheckNotice(tag)
+			if got := notice != ""; got != tc.wantNotice {
+				t.Fatalf("UpdateCheckNotice(%q) = %q, want a notice: %v", tag, notice, tc.wantNotice)
+			}
+			if tc.wantNotice {
+				for _, want := range []string{"GitHub", "admin panel", "https://docs.umono.dev/getting-started/automatic-updates/"} {
+					if !strings.Contains(notice, want) {
+						t.Errorf("UpdateCheckNotice(%q) = %q, want it to contain %q", tag, notice, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateCheckNotice(t *testing.T) {
+	tests := map[string]bool{
+		"v0.9.0":     false,
+		"v0.10.9":    false,
+		"v0.11.0":    true,
+		"v0.12.3":    true,
+		"v1.0.0":     true,
+		"v1.0.0-rc1": true,
+	}
+	for tag, want := range tests {
+		if got := UpdateCheckNotice(tag) != ""; got != want {
+			t.Errorf("UpdateCheckNotice(%q) gives a notice: %v, want %v", tag, got, want)
+		}
+	}
+}
