@@ -2,6 +2,7 @@ package project
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -107,7 +108,7 @@ func TestApplyReleaseReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 		"umono.json": newManifest,
 	})
 
-	if err := applyRelease(project, release, false, io.Discard); err != nil {
+	if err := applyRelease(project, release); err != nil {
 		t.Fatalf("applyRelease returned err = %v, want nil", err)
 	}
 
@@ -132,7 +133,7 @@ func TestApplyReleaseNeedsUmonoJSON(t *testing.T) {
 		"umono": "new binary",
 	})
 
-	err := applyRelease(project, release, false, io.Discard)
+	err := applyRelease(project, release)
 	if err == nil {
 		t.Fatalf("applyRelease returned nil, want non-nil")
 	}
@@ -161,7 +162,7 @@ func TestApplyReleaseNeedsTheBinary(t *testing.T) {
 		"umono.json": `{"min_cli_version": "0.3.0"}`,
 	})
 
-	err := applyRelease(project, release, false, io.Discard)
+	err := applyRelease(project, release)
 	if err == nil {
 		t.Fatalf("applyRelease returned nil, want non-nil")
 	}
@@ -177,25 +178,28 @@ func TestApplyReleaseNeedsTheBinary(t *testing.T) {
 	}
 }
 
-func TestApplyReleaseStopsOnAThemeOutsideTheRange(t *testing.T) {
-	project := t.TempDir()
-	release := t.TempDir()
+// manifest returns the umono.json of content.
+func manifest(t *testing.T, content string) umonoproject.Manifest {
+	t.Helper()
+	var m umonoproject.Manifest
+	if err := json.Unmarshal([]byte(content), &m); err != nil {
+		t.Fatalf("unmarshal umono.json: %v", err)
+	}
+	return m
+}
 
-	oldManifest := `{"min_cli_version": "0.2.2", "theme_api_current": 1, "theme_api_min": 1}`
+func TestCheckInstalledThemesStopsOnAThemeOutsideTheRange(t *testing.T) {
+	project := t.TempDir()
+
 	writeFiles(t, project, map[string]string{
-		"umono":                                "old binary",
-		"umono.json":                           oldManifest,
 		"themes/acme/minimal/0.1.0/built.toml": builtTOML("acme/minimal", "0.1.0", 1),
 	})
 
-	writeFiles(t, release, map[string]string{
-		"umono":      "new binary",
-		"umono.json": `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 2}`,
-	})
+	m := manifest(t, `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 2}`)
 
-	err := applyRelease(project, release, false, io.Discard)
+	err := checkInstalledThemes(project, m, false, io.Discard)
 	if err == nil {
-		t.Fatalf("applyRelease returned nil, want non-nil")
+		t.Fatalf("checkInstalledThemes returned nil, want non-nil")
 	}
 	if !strings.Contains(err.Error(), "acme/minimal 0.1.0") {
 		t.Fatalf("err = %v, want it to contain %q", err, "acme/minimal 0.1.0")
@@ -206,153 +210,94 @@ func TestApplyReleaseStopsOnAThemeOutsideTheRange(t *testing.T) {
 	if !strings.Contains(err.Error(), "--allow-theme-break") {
 		t.Fatalf("err = %v, want it to contain %q", err, "--allow-theme-break")
 	}
-
-	if got, want := readFile(t, filepath.Join(project, "umono")), "old binary"; got != want {
-		t.Fatalf("umono content = %q, want %q", got, want)
-	}
-	if got, want := readFile(t, filepath.Join(project, "umono.json")), oldManifest; got != want {
-		t.Fatalf("umono.json content = %q, want %q", got, want)
-	}
 }
 
-func TestApplyReleaseAllowsAThemeBreak(t *testing.T) {
+func TestCheckInstalledThemesAllowsAThemeBreak(t *testing.T) {
 	project := t.TempDir()
-	release := t.TempDir()
 
 	writeFiles(t, project, map[string]string{
-		"umono":                                "old binary",
-		"umono.json":                           `{"min_cli_version": "0.2.2", "theme_api_current": 1, "theme_api_min": 1}`,
 		"themes/acme/minimal/0.1.0/built.toml": builtTOML("acme/minimal", "0.1.0", 1),
 	})
 
-	writeFiles(t, release, map[string]string{
-		"umono":      "new binary",
-		"umono.json": `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 2}`,
-	})
+	m := manifest(t, `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 2}`)
 
 	var out bytes.Buffer
-	err := applyRelease(project, release, true, &out)
+	err := checkInstalledThemes(project, m, true, &out)
 	if err != nil {
-		t.Fatalf("applyRelease returned err = %v, want nil", err)
+		t.Fatalf("checkInstalledThemes returned err = %v, want nil", err)
 	}
 
-	if got, want := readFile(t, filepath.Join(project, "umono")), "new binary"; got != want {
-		t.Fatalf("umono content = %q, want %q", got, want)
-	}
 	if !strings.Contains(out.String(), "acme/minimal 0.1.0") {
 		t.Fatalf("out = %q, want it to contain %q", out.String(), "acme/minimal 0.1.0")
 	}
 }
 
-func TestApplyReleaseKeepsAThemeInTheRange(t *testing.T) {
+func TestCheckInstalledThemesKeepsAThemeInTheRange(t *testing.T) {
 	project := t.TempDir()
-	release := t.TempDir()
 
 	writeFiles(t, project, map[string]string{
-		"umono":                                "old binary",
-		"umono.json":                           `{"min_cli_version": "0.2.2", "theme_api_current": 1, "theme_api_min": 1}`,
 		"themes/acme/minimal/0.1.0/built.toml": builtTOML("acme/minimal", "0.1.0", 1),
 	})
 
-	writeFiles(t, release, map[string]string{
-		"umono":      "new binary",
-		"umono.json": `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 1}`,
-	})
+	m := manifest(t, `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 1}`)
 
-	err := applyRelease(project, release, false, io.Discard)
+	err := checkInstalledThemes(project, m, false, io.Discard)
 	if err != nil {
-		t.Fatalf("applyRelease returned err = %v, want nil", err)
-	}
-	if got, want := readFile(t, filepath.Join(project, "umono")), "new binary"; got != want {
-		t.Fatalf("umono content = %q, want %q", got, want)
+		t.Fatalf("checkInstalledThemes returned err = %v, want nil", err)
 	}
 }
 
-func TestApplyReleaseStopsOnAnUnreadableTheme(t *testing.T) {
+func TestCheckInstalledThemesStopsOnAnUnreadableTheme(t *testing.T) {
 	project := t.TempDir()
-	release := t.TempDir()
 
-	oldManifest := `{"min_cli_version": "0.2.2", "theme_api_current": 1, "theme_api_min": 1}`
 	writeFiles(t, project, map[string]string{
-		"umono":                               "old binary",
-		"umono.json":                          oldManifest,
 		"themes/acme/broken/0.1.0/built.toml": "not a built.toml",
 	})
 
-	writeFiles(t, release, map[string]string{
-		"umono":      "new binary",
-		"umono.json": `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 1}`,
-	})
+	m := manifest(t, `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 1}`)
 
-	err := applyRelease(project, release, false, io.Discard)
+	err := checkInstalledThemes(project, m, false, io.Discard)
 	if err == nil {
-		t.Fatalf("applyRelease returned nil, want non-nil")
+		t.Fatalf("checkInstalledThemes returned nil, want non-nil")
 	}
 	if !strings.Contains(err.Error(), "acme/broken/0.1.0") {
 		t.Fatalf("err = %v, want it to contain %q", err, "acme/broken/0.1.0")
 	}
-
-	if got, want := readFile(t, filepath.Join(project, "umono")), "old binary"; got != want {
-		t.Fatalf("umono content = %q, want %q", got, want)
-	}
-	if got, want := readFile(t, filepath.Join(project, "umono.json")), oldManifest; got != want {
-		t.Fatalf("umono.json content = %q, want %q", got, want)
-	}
 }
 
-func TestApplyReleaseSkipsTheDevTheme(t *testing.T) {
+func TestCheckInstalledThemesSkipsTheDevTheme(t *testing.T) {
 	project := t.TempDir()
-	release := t.TempDir()
 
 	writeFiles(t, project, map[string]string{
-		"umono":                           "old binary",
-		"umono.json":                      `{"min_cli_version": "0.2.2", "theme_api_current": 1, "theme_api_min": 1}`,
 		"themes/dev/dev/0.0.0/built.toml": "not a built.toml",
 	})
 
-	writeFiles(t, release, map[string]string{
-		"umono":      "new binary",
-		"umono.json": `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 1}`,
-	})
+	m := manifest(t, `{"min_cli_version": "0.3.0", "theme_api_current": 2, "theme_api_min": 1}`)
 
-	err := applyRelease(project, release, false, io.Discard)
+	err := checkInstalledThemes(project, m, false, io.Discard)
 	if err != nil {
-		t.Fatalf("applyRelease returned err = %v, want nil", err)
+		t.Fatalf("checkInstalledThemes returned err = %v, want nil", err)
 	}
 }
 
-func TestApplyReleaseStopsWhenTheReleaseHasNoThemes(t *testing.T) {
+func TestCheckInstalledThemesStopsWhenTheReleaseHasNoThemes(t *testing.T) {
 	project := t.TempDir()
-	release := t.TempDir()
 
-	oldManifest := `{"min_cli_version": "0.2.2", "theme_api_current": 1, "theme_api_min": 1}`
 	writeFiles(t, project, map[string]string{
-		"umono":                                "old binary",
-		"umono.json":                           oldManifest,
 		"themes/acme/minimal/0.1.0/built.toml": builtTOML("acme/minimal", "0.1.0", 1),
 	})
 
-	writeFiles(t, release, map[string]string{
-		"umono":      "new binary",
-		"umono.json": `{"min_cli_version": "0.3.0"}`,
-	})
+	m := manifest(t, `{"min_cli_version": "0.3.0"}`)
 
-	err := applyRelease(project, release, false, io.Discard)
+	err := checkInstalledThemes(project, m, false, io.Discard)
 	if err == nil {
-		t.Fatalf("applyRelease returned nil, want non-nil")
+		t.Fatalf("checkInstalledThemes returned nil, want non-nil")
 	}
 	if !strings.Contains(err.Error(), "acme/minimal 0.1.0") {
 		t.Fatalf("err = %v, want it to contain %q", err, "acme/minimal 0.1.0")
 	}
 	if !strings.Contains(err.Error(), "does not support themes") {
 		t.Fatalf("err = %v, want it to contain %q", err, "does not support themes")
-	}
-
-	if got, want := readFile(t, filepath.Join(project, "umono")), "old binary"; got != want {
-		t.Fatalf("umono content = %q, want %q", got, want)
-	}
-	if got, want := readFile(t, filepath.Join(project, "umono.json")), oldManifest; got != want {
-		t.Fatalf("umono.json content = %q, want %q", got, want)
 	}
 }
 
@@ -540,6 +485,107 @@ func TestUpgradeWithReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 		t.Fatalf("umono content = %q, want %q", got, want)
 	}
 	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(releaseFiles("0.0.0")["umono.json"]); got != want {
+		t.Fatalf("umono.json content = %q, want %q", got, want)
+	}
+}
+
+// themeReleaseFiles are the files of a fake Umono release whose umono.json
+// has the Theme API range apiMin to apiCurrent.
+func themeReleaseFiles(apiMin, apiCurrent int) map[string][]byte {
+	return map[string][]byte{
+		"umono":        []byte("new binary"),
+		"umono.json":   []byte(fmt.Sprintf(`{"min_cli_version": "0.0.0", "theme_api_current": %d, "theme_api_min": %d}`, apiCurrent, apiMin)),
+		".env.example": []byte("APP_ENV=\n"),
+	}
+}
+
+// writeThemeProject writes a project with an old binary, an umono.json whose
+// Theme API range is 1 to 1, and the theme acme/minimal 0.1.0 of Theme API 1.
+func writeThemeProject(t *testing.T, dir string) {
+	t.Helper()
+	writeFiles(t, dir, map[string]string{
+		"umono":                                "old binary",
+		"umono.json":                           `{"min_cli_version": "0.0.0", "theme_api_current": 1, "theme_api_min": 1}`,
+		"themes/acme/minimal/0.1.0/built.toml": builtTOML("acme/minimal", "0.1.0", 1),
+	})
+}
+
+func TestUpgradeWithStopsOnAThemeOutsideTheRangeBeforeTheDownload(t *testing.T) {
+	srv := downloadtest.New(t, "v0.9.0", themeReleaseFiles(2, 2))
+	client := fakeClient(t, srv)
+	dir := t.TempDir()
+	writeThemeProject(t, dir)
+
+	err := UpgradeWith(client, dir, false)
+	if err == nil {
+		t.Fatalf("UpgradeWith returned nil, want non-nil")
+	}
+	if !strings.Contains(err.Error(), "acme/minimal 0.1.0") {
+		t.Fatalf("err = %v, want it to contain %q", err, "acme/minimal 0.1.0")
+	}
+	if !strings.Contains(err.Error(), "--allow-theme-break") {
+		t.Fatalf("err = %v, want it to contain %q", err, "--allow-theme-break")
+	}
+	if srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
+		t.Fatalf("the archive was requested, want it not requested")
+	}
+
+	if got, want := readFile(t, filepath.Join(dir, "umono")), "old binary"; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono.json")), `{"min_cli_version": "0.0.0", "theme_api_current": 1, "theme_api_min": 1}`; got != want {
+		t.Fatalf("umono.json content = %q, want %q", got, want)
+	}
+
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatalf("ReadDir: %v", readErr)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	if want := []string{"themes", "umono", "umono.json"}; !slices.Equal(names, want) {
+		t.Fatalf("the project directory holds %v, want %v", names, want)
+	}
+}
+
+func TestUpgradeWithAllowsAThemeBreak(t *testing.T) {
+	release := themeReleaseFiles(2, 2)
+	srv := downloadtest.New(t, "v0.9.0", release)
+	client := fakeClient(t, srv)
+	dir := t.TempDir()
+	writeThemeProject(t, dir)
+
+	if err := UpgradeWith(client, dir, true); err != nil {
+		t.Fatalf("UpgradeWith: %v", err)
+	}
+	if !srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
+		t.Fatalf("the archive was not requested, want it requested")
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(release["umono.json"]); got != want {
+		t.Fatalf("umono.json content = %q, want %q", got, want)
+	}
+}
+
+func TestUpgradeWithKeepsAThemeInTheRange(t *testing.T) {
+	release := themeReleaseFiles(1, 2)
+	srv := downloadtest.New(t, "v0.9.0", release)
+	client := fakeClient(t, srv)
+	dir := t.TempDir()
+	writeThemeProject(t, dir)
+
+	if err := UpgradeWith(client, dir, false); err != nil {
+		t.Fatalf("UpgradeWith: %v", err)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "umono.json")), string(release["umono.json"]); got != want {
 		t.Fatalf("umono.json content = %q, want %q", got, want)
 	}
 }

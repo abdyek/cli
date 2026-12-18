@@ -11,13 +11,12 @@ import (
 	"strings"
 
 	"github.com/umono-cms/cli/internal/checksum"
+	"github.com/umono-cms/cli/internal/umonoproject"
 )
 
-// Manifest is the part of a release's umono.json that the CLI reads before
-// it downloads the archive.
-type Manifest struct {
-	MinCLIVersion string `json:"min_cli_version"`
-}
+// Manifest is the release's umono.json, which the CLI reads before it
+// downloads the archive: its min_cli_version and its Theme API range.
+type Manifest = umonoproject.Manifest
 
 // The errors of a verification. A caller tells them apart with errors.Is.
 var (
