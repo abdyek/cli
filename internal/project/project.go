@@ -92,7 +92,7 @@ func CreateWith(client *download.Client, project Project) error {
 	return nil
 }
 
-func Upgrade(projectPath string, allowThemeBreak bool) error {
+func Upgrade(projectPath string, allowThemeBreak bool) (bool, error) {
 	return UpgradeWith(download.NewClient(), projectPath, allowThemeBreak)
 }
 
@@ -107,47 +107,71 @@ func Upgrade(projectPath string, allowThemeBreak bool) error {
 // the Theme API range of the verified umono.json: a theme that the release
 // would not activate stops the upgrade, unless allowThemeBreak is set. The
 // umono.json of the archive is not checked again.
-func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bool) error {
-	if _, err := umonoproject.Detect(projectPath); err != nil {
-		return err
+//
+// Before any file of the release is downloaded, the version field of the
+// project's umono.json is compared with the tag of the latest release. When
+// the installed version is the same or newer, nothing is downloaded or
+// verified, UpgradeWith says so and returns false. A project without the
+// field is older than v0.11.0 and is upgraded. A field that is not a version
+// is an error.
+//
+// It returns whether the release was installed.
+func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bool) (bool, error) {
+	installed, err := umonoproject.Detect(projectPath)
+	if err != nil {
+		return false, err
 	}
 	binaryPath := findBinaryPath(projectPath)
 	if binaryPath == "" {
-		return fmt.Errorf("no Umono binary found in %s", projectPath)
+		return false, fmt.Errorf("no Umono binary found in %s", projectPath)
 	}
 
 	release, err := client.LatestRelease()
 	if err != nil {
-		return fmt.Errorf("failed to fetch release: %w", err)
+		return false, fmt.Errorf("failed to fetch release: %w", err)
 	}
 
 	fmt.Printf("📦 Latest version: %s\n", release.Tag)
 
+	switch cmp, err := compareInstalled(installed, release.Tag); {
+	case err != nil:
+		return false, err
+	case cmp == 0:
+		fmt.Printf("✅ Umono is up to date (%s)\n", *installed.Version)
+		return false, nil
+	case cmp > 0:
+		fmt.Printf("✅ The installed Umono %s is newer than the latest release %s; nothing to upgrade\n", *installed.Version, release.Tag)
+		return false, nil
+	}
+
 	verified, err := client.Verify(release)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	result := compatibility.Check(verified.Manifest, verified.Tag)
 	if !result.Compatible {
-		return fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
+		return false, fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
 	}
 
 	if err := checkInstalledThemes(projectPath, verified.Manifest, allowThemeBreak, os.Stdout); err != nil {
-		return err
+		return false, err
 	}
 
 	tmpDir, err := os.MkdirTemp("", "umono-upgrade-*")
 	if err != nil {
-		return fmt.Errorf("failed to create temp directory: %w", err)
+		return false, fmt.Errorf("failed to create temp directory: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
 	if err := client.DownloadAndExtract(verified, tmpDir); err != nil {
-		return err
+		return false, err
 	}
 
-	return applyRelease(projectPath, tmpDir)
+	if err := applyRelease(projectPath, tmpDir); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // applyRelease installs the release extracted to releaseDir into projectDir:

@@ -16,11 +16,16 @@ var (
 
 // Manifest is umono.json at the root of a Umono project. Every release
 // archive has it, and upgrade keeps it current. The theme fields are nil in
-// a project before v0.9.
+// a project before v0.9, and the version field is nil before v0.11.0.
 type Manifest struct {
-	MinCLIVersion   string `json:"min_cli_version"`
-	ThemeAPICurrent *int   `json:"theme_api_current"`
-	ThemeAPIMin     *int   `json:"theme_api_min"`
+	MinCLIVersion string `json:"min_cli_version"`
+
+	// Version is the installed version of Umono, like "0.11.0", without a
+	// leading "v". It is nil in a project before v0.11.0.
+	Version *string `json:"version"`
+
+	ThemeAPICurrent *int `json:"theme_api_current"`
+	ThemeAPIMin     *int `json:"theme_api_min"`
 }
 
 // Detect reads umono.json at the root dir. A missing file, or one that is

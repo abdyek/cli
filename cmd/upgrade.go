@@ -17,6 +17,7 @@ var upgradeCmd = &cobra.Command{
 
 This command will:
   - Check for the latest Umono release
+  - Stop if the project is already on the latest release; nothing is downloaded
   - Verify the release's signature and checksums; an unverified release is not installed
   - Stop if an installed theme is outside the new Theme API range (--allow-theme-break to go on)
   - Download the new binary for your platform
@@ -45,13 +46,13 @@ func runUpgrade(cmd *cobra.Command, args []string) {
 
 	fmt.Println("🔄 Checking for updates...")
 
-	err = project.Upgrade(wd, upgradeAllowThemeBreak)
+	upgraded, err := project.Upgrade(wd, upgradeAllowThemeBreak)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
-	// TODO: Add feature that up to date.
-
-	fmt.Println("✅ Upgrade completed successfully!")
+	if upgraded {
+		fmt.Println("✅ Upgrade completed successfully!")
+	}
 }
