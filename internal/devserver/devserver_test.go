@@ -243,6 +243,32 @@ func TestUpdateKeepsTheDatabase(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsThePreviousServerAndWritesTheMarker(t *testing.T) {
+	project := t.TempDir()
+	if _, err := Ensure(project, fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	manifestBefore := readFile(t, filepath.Join(Dir(project), "umono.json"))
+
+	newBinary := string(downloadtest.Binary(downloadtest.PassingReport, 0))
+	if err := Update(project, fakeClient(t, releaseFiles(newBinary, "0.0.0"))); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	if got, want := readFile(t, filepath.Join(Dir(project), "umono")), newBinary; got != want {
+		t.Errorf("umono content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(Dir(project), "umono.previous")), "old"; got != want {
+		t.Errorf("umono.previous content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(Dir(project), "umono.json.previous")), manifestBefore; got != want {
+		t.Errorf("umono.json.previous content = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(Dir(project), ".update-pending")), `{"version":"0.9.0"}`; got != want {
+		t.Errorf(".update-pending content = %q, want %q", got, want)
+	}
+}
+
 func TestUpdateRefusesAnUnsignedRelease(t *testing.T) {
 	project := t.TempDir()
 	if _, err := Ensure(project, fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
