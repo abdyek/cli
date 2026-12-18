@@ -28,8 +28,11 @@ type Project struct {
 	Version string
 }
 
-func Create(cmd *cobra.Command, project Project) error {
-	return createWith(download.NewClient(), project, cmd.OutOrStdout())
+// Create creates project with download.NewClient, tells cmd's output when
+// the release is installed without a signature, and returns the tag of the
+// installed release.
+func Create(cmd *cobra.Command, project Project) (string, error) {
+	return install(download.NewClient(), project, cmd.OutOrStdout())
 }
 
 // CreateWith creates project with the release of client that
@@ -47,41 +50,47 @@ func CreateWith(client *download.Client, project Project) error {
 	return createWith(client, project, os.Stdout)
 }
 
-// createWith runs CreateWith and tells w when the release is installed
-// without a signature.
+// createWith runs install without its tag.
 func createWith(client *download.Client, project Project, w io.Writer) error {
+	_, err := install(client, project, w)
+	return err
+}
+
+// install runs CreateWith, tells w when the release is installed without a
+// signature, and returns the tag of the installed release.
+func install(client *download.Client, project Project, w io.Writer) (string, error) {
 	verified, err := createRelease(client, project.Version, w)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	result := compatibility.Check(verified.Manifest, verified.Tag)
 	if !result.Compatible {
-		return fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
+		return "", fmt.Errorf("%s", compatibility.FormatIncompatibleError(result))
 	}
 
 	if err := client.DownloadAndExtract(verified, project.Path); err != nil {
-		return err
+		return "", err
 	}
 
 	hashedUsername, err := hashData(project.Username)
 	if err != nil {
-		return fmt.Errorf("failed to hash Username: %w", err)
+		return "", fmt.Errorf("failed to hash Username: %w", err)
 	}
 
 	hashedPassword, err := hashData(project.Password)
 	if err != nil {
-		return fmt.Errorf("failed to hash Password: %w", err)
+		return "", fmt.Errorf("failed to hash Password: %w", err)
 	}
 
 	secretKey, err := crypto.GenerateKey()
 	if err != nil {
-		return fmt.Errorf("failed to generate UMONO_SECRET: %w", err)
+		return "", fmt.Errorf("failed to generate UMONO_SECRET: %w", err)
 	}
 
 	envEditor := confed.NewEnvEditor()
 	if err := envEditor.Read(filepath.Join(project.Path, ".env.example")); err != nil {
-		return fmt.Errorf("failed to read .env.example: %w", err)
+		return "", fmt.Errorf("failed to read .env.example: %w", err)
 	}
 
 	err = envEditor.PrependValue("UMONO_SECRET", secretKey.String()).
@@ -98,10 +107,10 @@ func createWith(client *download.Client, project Project, w io.Writer) error {
 		SetValue("HASHED_PASSWORD", base64.StdEncoding.EncodeToString([]byte(hashedPassword))).
 		Write(filepath.Join(project.Path, ".env"))
 	if err != nil {
-		return fmt.Errorf("failed to write .env: %w", err)
+		return "", fmt.Errorf("failed to write .env: %w", err)
 	}
 
-	return nil
+	return verified.Tag, nil
 }
 
 // createRelease returns the release that umono create installs, verified:

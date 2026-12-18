@@ -88,6 +88,8 @@ umono create --version v0.10.3 my-old-website
 
 Releases older than v0.11.0 have no signature. `umono create` installs one only when `--version` names it, says that it is installed without a signature, and still verifies its archive with the release's `checksums.txt`. Without `--version` the signature is always required.
 
+A site of v0.11.0 or later sends regular requests to GitHub to check for Umono updates. `umono create` says so at the end of its output. The check can be turned off in the admin panel; see [Automatic updates](https://docs.umono.dev/getting-started/automatic-updates/).
+
 ## Upgrade
 
 Run in the project root to move the site to the latest Umono release:
