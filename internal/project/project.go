@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/umono-cms/cli/internal/compatibility"
@@ -92,8 +93,38 @@ func CreateWith(client *download.Client, project Project) error {
 	return nil
 }
 
+// Upgrade upgrades the project at projectPath to the latest Umono release
+// and tells the standard output what follows the upgrade.
 func Upgrade(projectPath string, allowThemeBreak bool) (bool, error) {
-	return UpgradeWith(download.NewClient(), projectPath, allowThemeBreak)
+	return upgrade(download.NewClient(), projectPath, allowThemeBreak, os.Stdout)
+}
+
+// restartNotice tells that the upgrade runs only after a restart.
+const restartNotice = "🔁 Restart Umono to run the new version, for example with: umono restart"
+
+// unversionedNotice is told after restartNotice when the project's
+// umono.json had no version before the upgrade: the project was older than
+// v0.11.0, and its previous binary does not know .update-pending.
+const unversionedNotice = "⚠️  This project ran a Umono older than v0.11.0. If the new version cannot start, the site returns to the previous version and cannot show that it did. After the restart, check the version on the About page of the admin panel."
+
+// upgrade runs UpgradeWith. When the release was installed, it tells w that
+// the upgrade is complete and Umono must be restarted, and, for a project
+// whose umono.json had no version, unversionedNotice.
+func upgrade(client *download.Client, projectPath string, allowThemeBreak bool, w io.Writer) (bool, error) {
+	before, err := umonoproject.Detect(projectPath)
+	unversioned := err == nil && before.Version == nil
+
+	upgraded, err := UpgradeWith(client, projectPath, allowThemeBreak)
+	if err != nil || !upgraded {
+		return upgraded, err
+	}
+
+	fmt.Fprintln(w, "✅ Upgrade completed successfully!")
+	fmt.Fprintln(w, restartNotice)
+	if unversioned {
+		fmt.Fprintln(w, unversionedNotice)
+	}
+	return true, nil
 }
 
 // UpgradeWith upgrades the project at projectPath to the latest release of
@@ -128,8 +159,11 @@ func Upgrade(projectPath string, allowThemeBreak bool) (bool, error) {
 // returns. Then UpgradeWith takes the update lock (ErrUpdateLocked when
 // another process holds it), looks for .update-pending again and rehearses
 // the upgrade: the new binary runs in check mode in the project (rehearse).
-// Only a passed rehearsal replaces the binary and umono.json, and the lock is
-// held until they are replaced.
+// Only a passed rehearsal replaces the binary and umono.json. The old ones
+// are kept as umono.previous and umono.json.previous, and .update-pending is
+// written with the version of the release and, with allowThemeBreak,
+// "allow_theme_break": true (applyRelease). The lock is held until the
+// marker is written.
 //
 // It returns whether the release was installed.
 func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bool) (bool, error) {
@@ -211,7 +245,8 @@ func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bo
 		return false, err
 	}
 
-	if err := applyRelease(projectPath, downloadDir); err != nil {
+	marker := pendingMarker{Version: strings.TrimPrefix(verified.Tag, "v"), AllowThemeBreak: allowThemeBreak}
+	if err := applyRelease(projectPath, downloadDir, marker); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -231,52 +266,6 @@ const (
 func removeDownloadDir(projectDir string) {
 	os.RemoveAll(filepath.Join(projectDir, cliDir, updateDownloadName))
 	os.Remove(filepath.Join(projectDir, cliDir))
-}
-
-// applyRelease installs the release extracted to releaseDir into projectDir:
-// the binary and umono.json, which carries the release's min_cli_version and
-// Theme API range. Nothing changes when the release lacks either. If
-// umono.json cannot be replaced, the old binary is put back.
-func applyRelease(projectDir, releaseDir string) error {
-	binaryPath := findBinaryPath(projectDir)
-	if binaryPath == "" {
-		return fmt.Errorf("no Umono binary found in %s", projectDir)
-	}
-	newBinaryPath := findBinaryPath(releaseDir)
-	if newBinaryPath == "" {
-		return fmt.Errorf("no binary found in downloaded release")
-	}
-	if _, err := umonoproject.Detect(releaseDir); err != nil {
-		return fmt.Errorf("downloaded release has no valid umono.json: %w", err)
-	}
-
-	manifestPath := filepath.Join(projectDir, "umono.json")
-	newManifestPath := manifestPath + ".new"
-	if err := copyFile(filepath.Join(releaseDir, "umono.json"), newManifestPath); err != nil {
-		os.Remove(newManifestPath)
-		return fmt.Errorf("failed to prepare umono.json: %w", err)
-	}
-
-	backupPath := binaryPath + ".backup"
-	if err := os.Rename(binaryPath, backupPath); err != nil {
-		os.Remove(newManifestPath)
-		return fmt.Errorf("failed to backup existing binary: %w", err)
-	}
-
-	if err := copyFile(newBinaryPath, binaryPath); err != nil {
-		os.Rename(backupPath, binaryPath)
-		os.Remove(newManifestPath)
-		return fmt.Errorf("failed to install new binary: %w", err)
-	}
-
-	if err := os.Rename(newManifestPath, manifestPath); err != nil {
-		os.Rename(backupPath, binaryPath)
-		os.Remove(newManifestPath)
-		return fmt.Errorf("failed to install umono.json: %w", err)
-	}
-
-	os.Remove(backupPath)
-	return nil
 }
 
 func findBinaryPath(dir string) string {

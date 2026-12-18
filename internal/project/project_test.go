@@ -108,7 +108,7 @@ func TestApplyReleaseReplacesTheBinaryAndUmonoJSON(t *testing.T) {
 		"umono.json": newManifest,
 	})
 
-	if err := applyRelease(project, release); err != nil {
+	if err := applyRelease(project, release, pendingMarker{Version: "0.3.0"}); err != nil {
 		t.Fatalf("applyRelease returned err = %v, want nil", err)
 	}
 
@@ -133,7 +133,7 @@ func TestApplyReleaseNeedsUmonoJSON(t *testing.T) {
 		"umono": "new binary",
 	})
 
-	err := applyRelease(project, release)
+	err := applyRelease(project, release, pendingMarker{Version: "0.3.0"})
 	if err == nil {
 		t.Fatalf("applyRelease returned nil, want non-nil")
 	}
@@ -162,7 +162,7 @@ func TestApplyReleaseNeedsTheBinary(t *testing.T) {
 		"umono.json": `{"min_cli_version": "0.3.0"}`,
 	})
 
-	err := applyRelease(project, release)
+	err := applyRelease(project, release, pendingMarker{Version: "0.3.0"})
 	if err == nil {
 		t.Fatalf("applyRelease returned nil, want non-nil")
 	}
