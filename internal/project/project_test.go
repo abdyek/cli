@@ -590,6 +590,95 @@ func TestUpgradeWithKeepsAThemeInTheRange(t *testing.T) {
 	}
 }
 
+// releaseFileNames are the files of the fake release of v0.9.0 that the
+// client downloads.
+var releaseFileNames = []string{"checksums.txt", "checksums.txt.minisig", "umono.json", downloadtest.ArchiveName("v0.9.0")}
+
+func TestUpgradeWithComparesTheInstalledVersion(t *testing.T) {
+	tests := []struct {
+		name        string
+		version     string // the JSON of the version field; "" for no field
+		wantUpgrade bool
+		wantErrs    []string
+	}{
+		{name: "same version", version: `"0.9.0"`, wantUpgrade: false},
+		{name: "newer installed version", version: `"0.10.0"`, wantUpgrade: false},
+		{name: "older installed version", version: `"0.8.0"`, wantUpgrade: true},
+		{name: "no version", version: "", wantUpgrade: true},
+		{name: "not a version", version: `"abc"`, wantErrs: []string{"abc", "version"}},
+		{name: "version with a v", version: `"v0.11.0"`, wantErrs: []string{"v0.11.0", "version"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := downloadtest.New(t, "v0.9.0", releaseFiles("0.0.0"))
+			client := fakeClient(t, srv)
+			dir := t.TempDir()
+
+			versionField := ""
+			if tc.version != "" {
+				versionField = `"version": ` + tc.version + `, `
+			}
+			projectManifest := fmt.Sprintf(`{"min_cli_version": "0.0.0", %s"theme_api_current": 1, "theme_api_min": 1}`, versionField)
+			writeFiles(t, dir, map[string]string{
+				"umono":      "old binary",
+				"umono.json": projectManifest,
+			})
+
+			upgraded, err := UpgradeWith(client, dir, false)
+
+			switch {
+			case len(tc.wantErrs) > 0:
+				if err == nil {
+					t.Fatalf("UpgradeWith returned nil error, want non-nil")
+				}
+				for _, want := range tc.wantErrs {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("err = %v, want it to contain %q", err, want)
+					}
+				}
+				if upgraded {
+					t.Errorf("upgraded = true, want false")
+				}
+			case tc.wantUpgrade:
+				if err != nil {
+					t.Fatalf("UpgradeWith returned err = %v, want nil", err)
+				}
+				if !upgraded {
+					t.Fatalf("upgraded = false, want true")
+				}
+				if !srv.Requested(downloadtest.ArchiveName("v0.9.0")) {
+					t.Fatalf("the archive was not requested, want it requested")
+				}
+				if got, want := readFile(t, filepath.Join(dir, "umono")), "new binary"; got != want {
+					t.Fatalf("umono content = %q, want %q", got, want)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("UpgradeWith returned err = %v, want nil", err)
+				}
+				if upgraded {
+					t.Fatalf("upgraded = true, want false")
+				}
+			}
+
+			if !tc.wantUpgrade {
+				for _, name := range releaseFileNames {
+					if srv.Requested(name) {
+						t.Errorf("%s was requested, want it not requested", name)
+					}
+				}
+				if got, want := readFile(t, filepath.Join(dir, "umono")), "old binary"; got != want {
+					t.Fatalf("umono content = %q, want %q", got, want)
+				}
+				if got, want := readFile(t, filepath.Join(dir, "umono.json")), projectManifest; got != want {
+					t.Fatalf("umono.json content = %q, want %q", got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestCreateWithRefusesAnUnverifiedRelease(t *testing.T) {
 	for _, tc := range unverifiedReleases {
 		t.Run(tc.name, func(t *testing.T) {
