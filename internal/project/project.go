@@ -115,6 +115,11 @@ func Upgrade(projectPath string, allowThemeBreak bool) (bool, error) {
 // field is older than v0.11.0 and is upgraded. A field that is not a version
 // is an error.
 //
+// projectPath is made absolute first, so the download directory, the lock,
+// .update-pending and the rehearsal use the same path whatever the working
+// directory: the new binary runs with the project as its working directory,
+// and a relative path to it would be resolved from there.
+//
 // A project with an .update-pending, an upgrade that waits for the site to
 // restart, is ErrRestartPending before anything is downloaded.
 //
@@ -128,6 +133,11 @@ func Upgrade(projectPath string, allowThemeBreak bool) (bool, error) {
 //
 // It returns whether the release was installed.
 func UpgradeWith(client *download.Client, projectPath string, allowThemeBreak bool) (bool, error) {
+	projectPath, err := filepath.Abs(projectPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve the project directory: %w", err)
+	}
+
 	installed, err := umonoproject.Detect(projectPath)
 	if err != nil {
 		return false, err

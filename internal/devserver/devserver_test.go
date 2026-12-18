@@ -295,6 +295,25 @@ func TestUpdateStopsOnAFailedRehearsal(t *testing.T) {
 	}
 }
 
+func TestUpdateWithARelativeProjectDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := Ensure(".", fakeClient(t, releaseFiles("old", "0.0.0"))); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+
+	newBinary := string(downloadtest.Binary(downloadtest.PassingReport, 0))
+	if err := Update(".", fakeClient(t, releaseFiles(newBinary, "0.0.0"))); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	if got, want := readFile(t, filepath.Join(Dir("."), "umono")), newBinary; got != want {
+		t.Fatalf("umono content = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(Dir("."), ".cli")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("os.Stat .cli: err = %v, want fs.ErrNotExist", err)
+	}
+}
+
 func TestUpdateWithoutAServer(t *testing.T) {
 	err := Update(t.TempDir(), fakeClient(t, releaseFiles("new", "0.0.0")))
 	if !errors.Is(err, umonoproject.ErrNotUmonoProject) {
