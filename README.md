@@ -10,6 +10,8 @@ Install with a single command:
 curl -fsSL https://umono.io/install.sh | sh
 ```
 
+The installer verifies the archive with `checksums.txt` of the release and installs nothing if it does not match. If [minisign](https://jedisct1.github.io/minisign/) is installed, it also verifies the signature of `checksums.txt` with the release key of Umono, and installs nothing without a valid signature. Without minisign it installs the CLI, says that the signature was not verified and shows how to verify it by hand. The script is [`install.sh`](install.sh) in this repository.
+
 ### Supported Platforms
 
 | OS | Architecture |
