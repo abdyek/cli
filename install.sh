@@ -191,16 +191,6 @@ main() {
         error "Failed to get latest version"
     fi
 
-    # The tag goes into the addresses and the names of the files, so nothing
-    # but a version is accepted.
-    case "$VERSION" in
-        v[0-9]*) ;;
-        *) error "Unexpected tag of the latest release: ${VERSION}" ;;
-    esac
-    case "$VERSION" in
-        *[!0-9A-Za-z.+-]*) error "Unexpected tag of the latest release: ${VERSION}" ;;
-    esac
-    
     info "Latest version: ${VERSION}"
     
     # Build download URL
