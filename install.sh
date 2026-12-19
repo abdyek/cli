@@ -20,6 +20,12 @@ if [ -n "${UMONO_INSTALL_BASE_URL:-}" ]; then
 fi
 RELEASES_URL="${GITHUB_URL}/${REPO}/releases"
 
+# The release key of Umono (minisign key ID 5DA0920628428106). It signs
+# checksums.txt of every release of the CLI, and the trusted comment of the
+# signature names the release: "release cli@<tag>".
+RELEASE_PUBLIC_KEY="RWQGgUIoBpKgXX7FU6J2RYfPLy/XUVkGmiyh72idNzgDklCdteg1Wv8w"
+INSTALL_DOCS_URL="https://docs.umono.dev/getting-started/installation/"
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -109,6 +115,47 @@ verify_archive() {
     if [ "$actual" != "$expected" ]; then
         error "${name} does not match its checksum in checksums.txt of ${VERSION}"
     fi
+    ARCHIVE_SHA256="$actual"
+}
+
+# Check the signature of checksums.txt with the release key. -H accepts only
+# a prehashed (ED) signature. The trusted comment must name this release, so
+# that the signature of another release cannot be served with its files.
+verify_signature() {
+    checksums="$1"
+    signature="$2"
+
+    if ! comment=$(minisign -V -H -Q -P "$RELEASE_PUBLIC_KEY" -m "$checksums" -x "$signature"); then
+        error "The signature of checksums.txt of ${VERSION} does not verify"
+    fi
+    if [ "$comment" != "release cli@${VERSION}" ]; then
+        error "The signature of checksums.txt names \"${comment}\", not \"release cli@${VERSION}\""
+    fi
+}
+
+# Without minisign the signature is not verified. Tell how to verify it by
+# hand: the signature of checksums.txt, then the line of the archive in it.
+warn_unverified_signature() {
+    warn "minisign is not installed, so the signature of the release was not verified"
+    printf "\n"
+    echo "The archive was verified only with checksums.txt of the release."
+    echo "To verify the signature by hand, download checksums.txt and"
+    echo "checksums.txt.minisig from:"
+    printf "\n"
+    echo "  ${RELEASES_URL}/tag/${VERSION}"
+    printf "\n"
+    echo "and run in their directory:"
+    printf "\n"
+    echo "  minisign -V -H -P ${RELEASE_PUBLIC_KEY} -m checksums.txt -x checksums.txt.minisig"
+    printf "\n"
+    echo "It must print: Trusted comment: release cli@${VERSION}"
+    echo "The line of ${ARCHIVE_NAME} in checksums.txt must then be:"
+    printf "\n"
+    echo "  ${ARCHIVE_SHA256}"
+    printf "\n"
+    echo "Install minisign and run this script again to have it verify the signature."
+    echo "More: ${INSTALL_DOCS_URL}"
+    printf "\n"
 }
 
 # Check if directory is in PATH
@@ -162,6 +209,17 @@ main() {
     download "${RELEASES_URL}/download/${VERSION}/checksums.txt" "$TMP_DIR/checksums.txt" ||
         error "Failed to download checksums.txt of ${VERSION}"
 
+    # With minisign the signature of checksums.txt is required.
+    SIGNATURE_VERIFIED=""
+    if command -v minisign > /dev/null 2>&1; then
+        info "Downloading checksums.txt.minisig..."
+        download "${RELEASES_URL}/download/${VERSION}/checksums.txt.minisig" "$TMP_DIR/checksums.txt.minisig" ||
+            error "Failed to download checksums.txt.minisig of ${VERSION}"
+        verify_signature "$TMP_DIR/checksums.txt" "$TMP_DIR/checksums.txt.minisig"
+        SIGNATURE_VERIFIED=1
+        info "Signature verified: release cli@${VERSION}"
+    fi
+
     # Download
     info "Downloading ${ARCHIVE_NAME}..."
     download "$DOWNLOAD_URL" "$TMP_DIR/archive.tar.gz" ||
@@ -188,6 +246,10 @@ main() {
     echo "  Version: ${VERSION}"
     echo "  Path:    ${INSTALL_DIR}/${BINARY_NAME}"
     printf "\n"
+
+    if [ -z "$SIGNATURE_VERIFIED" ]; then
+        warn_unverified_signature
+    fi
     
     # Check PATH
     if ! check_path "$INSTALL_DIR"; then
