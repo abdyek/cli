@@ -8,6 +8,18 @@ REPO="umono-cms/cli"
 INSTALL_DIR="$HOME/.local/bin"
 BINARY_NAME="umono"
 
+# Every request of the script goes to GitHub: the API to find the latest
+# release, github.com to download its files. UMONO_INSTALL_BASE_URL sends
+# both to another address, which serves them under the same paths. The tests
+# use it to run the script against a fake release server.
+API_URL="https://api.github.com"
+GITHUB_URL="https://github.com"
+if [ -n "${UMONO_INSTALL_BASE_URL:-}" ]; then
+    API_URL="${UMONO_INSTALL_BASE_URL%/}"
+    GITHUB_URL="${UMONO_INSTALL_BASE_URL%/}"
+fi
+RELEASES_URL="${GITHUB_URL}/${REPO}/releases"
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -47,15 +59,16 @@ detect_arch() {
     esac
 }
 
-# Get latest release version from GitHub
+# Get latest release version from GitHub. The tag is read from "tag_name",
+# whether the JSON is on one line or on many.
 get_latest_version() {
     if command -v curl > /dev/null 2>&1; then
-        curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/'
+        curl -fsSL "${API_URL}/repos/${REPO}/releases/latest"
     elif command -v wget > /dev/null 2>&1; then
-        wget -qO- "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/'
+        wget -qO- "${API_URL}/repos/${REPO}/releases/latest"
     else
         error "curl or wget is required"
-    fi
+    fi | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
 }
 
 # Download file
@@ -93,6 +106,16 @@ main() {
     if [ -z "$VERSION" ]; then
         error "Failed to get latest version"
     fi
+
+    # The tag goes into the addresses and the names of the files, so nothing
+    # but a version is accepted.
+    case "$VERSION" in
+        v[0-9]*) ;;
+        *) error "Unexpected tag of the latest release: ${VERSION}" ;;
+    esac
+    case "$VERSION" in
+        *[!0-9A-Za-z.+-]*) error "Unexpected tag of the latest release: ${VERSION}" ;;
+    esac
     
     info "Latest version: ${VERSION}"
     
@@ -101,7 +124,7 @@ main() {
     
     # Build download URL
     ARCHIVE_NAME="umono-cli_${VERSION}_${OS}_${ARCH}.tar.gz"
-    DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ARCHIVE_NAME}"
+    DOWNLOAD_URL="${RELEASES_URL}/download/${VERSION}/${ARCHIVE_NAME}"
     
     # Create temp directory
     TMP_DIR=$(mktemp -d)
