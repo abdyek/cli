@@ -85,6 +85,32 @@ download() {
     fi
 }
 
+# Print the SHA-256 of a file. sha256sum is on Linux, shasum on macOS.
+sha256() {
+    if command -v sha256sum > /dev/null 2>&1; then
+        sha256sum "$1" | awk '{ print $1 }'
+    else
+        shasum -a 256 "$1" | awk '{ print $1 }'
+    fi
+}
+
+# Check the archive against its line in checksums.txt. An archive without a
+# line, or with a line that does not match, is not installed.
+verify_archive() {
+    archive="$1"
+    name="$2"
+    checksums="$3"
+
+    expected=$(awk -v name="$name" '$2 == name { print $1; exit }' "$checksums")
+    if [ -z "$expected" ]; then
+        error "checksums.txt of ${VERSION} has no line for ${name}"
+    fi
+    actual=$(sha256 "$archive")
+    if [ "$actual" != "$expected" ]; then
+        error "${name} does not match its checksum in checksums.txt of ${VERSION}"
+    fi
+}
+
 # Check if directory is in PATH
 check_path() {
     case ":$PATH:" in
@@ -100,6 +126,10 @@ main() {
     ARCH=$(detect_arch)
     
     info "Detected platform: ${OS}/${ARCH}"
+
+    if ! command -v sha256sum > /dev/null 2>&1 && ! command -v shasum > /dev/null 2>&1; then
+        error "sha256sum or shasum is required"
+    fi
     
     # Get latest version
     VERSION=$(get_latest_version)
@@ -119,9 +149,6 @@ main() {
     
     info "Latest version: ${VERSION}"
     
-    # Create install directory if it doesn't exist
-    mkdir -p "$INSTALL_DIR"
-    
     # Build download URL
     ARCHIVE_NAME="umono-cli_${VERSION}_${OS}_${ARCH}.tar.gz"
     DOWNLOAD_URL="${RELEASES_URL}/download/${VERSION}/${ARCHIVE_NAME}"
@@ -130,9 +157,19 @@ main() {
     TMP_DIR=$(mktemp -d)
     trap 'rm -rf "$TMP_DIR"' EXIT
     
+    # checksums.txt of the release holds the SHA-256 of every archive.
+    info "Downloading checksums.txt..."
+    download "${RELEASES_URL}/download/${VERSION}/checksums.txt" "$TMP_DIR/checksums.txt" ||
+        error "Failed to download checksums.txt of ${VERSION}"
+
     # Download
     info "Downloading ${ARCHIVE_NAME}..."
-    download "$DOWNLOAD_URL" "$TMP_DIR/archive.tar.gz"
+    download "$DOWNLOAD_URL" "$TMP_DIR/archive.tar.gz" ||
+        error "Failed to download ${ARCHIVE_NAME}"
+
+    # Verify the archive before anything is extracted from it
+    verify_archive "$TMP_DIR/archive.tar.gz" "$ARCHIVE_NAME" "$TMP_DIR/checksums.txt"
+    info "Checksum verified: ${ARCHIVE_NAME}"
     
     # Extract
     info "Extracting..."
@@ -140,6 +177,7 @@ main() {
     
     # Install
     info "Installing to ${INSTALL_DIR}..."
+    mkdir -p "$INSTALL_DIR"
     mv "$TMP_DIR/$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
     chmod +x "$INSTALL_DIR/$BINARY_NAME"
     
