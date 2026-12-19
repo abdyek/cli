@@ -26,11 +26,18 @@ RELEASES_URL="${GITHUB_URL}/${REPO}/releases"
 RELEASE_PUBLIC_KEY="RWQGgUIoBpKgXX7FU6J2RYfPLy/XUVkGmiyh72idNzgDklCdteg1Wv8w"
 INSTALL_DOCS_URL="https://docs.umono.dev/getting-started/installation/"
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[0;33m'
-NC='\033[0m' # No Color
+# Colors, only on a terminal. The script also runs without one, for example
+# in the build of a Docker image, where they would print as escape codes.
+RED=''
+GREEN=''
+YELLOW=''
+NC='' # No Color
+if [ -t 1 ] && [ -t 2 ]; then
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    YELLOW='\033[0;33m'
+    NC='\033[0m'
+fi
 
 info() {
     printf "${GREEN}==>${NC} %s\n" "$1"
